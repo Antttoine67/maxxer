@@ -323,3 +323,25 @@ fn sans_serveur_configure_rien_ne_part() {
     let silence = ok(maxxer(&nominal(), &d.0, None, &["sync", "--quiet"]));
     assert!(silence.stdout.is_empty() && silence.stderr.is_empty());
 }
+
+#[test]
+fn inspect_montre_l_envoi_en_file() {
+    let d = connectee("en-file");
+    let (s, mode) = pilotable();
+    *mode.lock().unwrap() = 1;
+    ok(sync(&nominal(), &d.0, &s));
+    let montre = ok(maxxer(&nominal(), &d.0, None, &["inspect"])).stdout;
+    assert_eq!(montre, s.recues()[0].corps);
+}
+
+#[test]
+fn fichier_de_file_abime_bloque_jusqu_au_login() {
+    let d = connectee("abime");
+    let (s, mode) = pilotable();
+    *mode.lock().unwrap() = 1;
+    ok(sync(&nominal(), &d.0, &s));
+    fs::write(d.0.join("outbox/1.json"), "{").unwrap();
+    let sortie = sync(&nominal(), &d.0, &s);
+    assert!(!sortie.status.success());
+    assert!(texte(&sortie.stderr).contains("maxxer login"));
+}

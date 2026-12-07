@@ -123,3 +123,38 @@ fn login_sans_serveur_configure() {
     assert!(!sortie.status.success());
     assert!(texte(&sortie.stderr).contains("serveur non configuré"));
 }
+
+#[test]
+fn login_repare_un_etat_corrompu() {
+    let d = Temp::nouveau("corrompu");
+    fs::write(d.0.join("token"), "ancien").unwrap();
+    fs::write(d.0.join("state.json"), "{").unwrap();
+    let s = flux();
+    let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &["login"]);
+    assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    assert_eq!(fs::read_to_string(d.0.join("token")).unwrap(), "jeton-neuf");
+}
+
+#[test]
+fn une_erreur_passagere_ne_perd_pas_le_code() {
+    let d = Temp::nouveau("passagere");
+    let mut questions = 0;
+    let s = Serveur::nouveau(move |r| {
+        if r.route.ends_with("code") {
+            let code = json!({ "device_code": "x", "user_code": "Y",
+                "verification_uri": "https://m.example", "interval": 1, "expires_in": 60 });
+            return Some((200, code.to_string()));
+        }
+        questions += 1;
+        Some(if questions == 1 {
+            (503, "{}".to_owned())
+        } else {
+            (200, json!({ "access_token": "jeton-neuf" }).to_string())
+        })
+    });
+    assert!(
+        maxxer(&nominal(), &d.0, Some(&s.url), &["login"])
+            .status
+            .success()
+    );
+}

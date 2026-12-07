@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use releve::Client;
 use serde_json::{Value, json};
 
-use crate::etat;
+use crate::etat::{self, Blocage, ErreurEtat, Etat};
 use crate::file;
 use crate::jeton::{Magasin, Rangement};
 use crate::reseau::{self, Serveur};
@@ -83,7 +83,15 @@ pub fn connecter(
     let _verrou = etat::verrouiller(dossier)
         .map_err(ecriture)?
         .ok_or("une synchro est en cours ; relance dans un instant")?;
-    let mut etat = etat::lire_etat(dossier).map_err(|e| e.to_string())?;
+    let mut etat = match etat::lire_etat(dossier) {
+        Ok(etat) => etat,
+        // Un état corrompu se répare par une nouvelle machine (AD-20).
+        Err(ErreurEtat::Illisible(_)) => Etat {
+            blocage: Some(Blocage::Conflit),
+            ..Etat::default()
+        },
+        Err(e) => return Err(e.to_string()),
+    };
     if etat.blocage.is_none() && magasin.lire()?.is_some() {
         println!("Cette machine est déjà connectée.");
         return Ok(());
@@ -134,6 +142,9 @@ pub fn connecter(
                 .filter(|j| !j.is_empty() && j.bytes().all(|b| b.is_ascii_graphic()))
                 .ok_or(illisible)?
                 .to_owned();
+        }
+        if reponse.statut == 429 || reponse.statut >= 500 {
+            continue;
         }
         match code_erreur(&corps) {
             Some("authorization_pending") => {}

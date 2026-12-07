@@ -22,8 +22,10 @@ pub trait Magasin {
 
 pub struct Systeme {
     fichier: PathBuf,
+    /// Témoin vide : le jeton a été rangé dans le trousseau.
+    temoin: PathBuf,
     /// `MAXXER_TOKEN_STORE=file`, pour les tests : ignoré par un binaire de
-    /// production hors Linux.
+    /// production.
     fichier_seul: bool,
 }
 
@@ -35,7 +37,8 @@ impl Systeme {
         let demande = std::env::var("MAXXER_TOKEN_STORE").is_ok_and(|v| v == "file");
         Systeme {
             fichier: dossier.join("token"),
-            fichier_seul: REPLI && demande,
+            temoin: dossier.join("trousseau"),
+            fichier_seul: cfg!(debug_assertions) && demande,
         }
     }
 
@@ -44,7 +47,9 @@ impl Systeme {
         if let Some(parent) = self.fichier.parent() {
             fs::create_dir_all(parent)?;
         }
-        match fs::remove_file(&self.fichier) {
+        // Temporaire puis renommage : jamais de jeton tronqué.
+        let temporaire = self.fichier.with_extension("tmp");
+        match fs::remove_file(&temporaire) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
@@ -55,7 +60,11 @@ impl Systeme {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        options.open(&self.fichier)?.write_all(jeton.as_bytes())
+        let mut fichier = options.open(&temporaire)?;
+        fichier.write_all(jeton.as_bytes())?;
+        fichier.sync_all()?;
+        drop(fichier);
+        fs::rename(&temporaire, &self.fichier)
     }
 }
 
@@ -79,7 +88,8 @@ impl Magasin for Systeme {
             Ok(j) => Ok(Some(j)),
             Err(keyring::Error::NoEntry) => Ok(None),
             // Linux sans service de secrets : pas de trousseau, donc pas de jeton.
-            Err(_) if cfg!(target_os = "linux") => Ok(None),
+            // Avec le témoin, le trousseau est seulement verrouillé ou hors de portée.
+            Err(_) if cfg!(target_os = "linux") && !self.temoin.exists() => Ok(None),
             Err(e) => Err(format!("trousseau du système inaccessible : {e}")),
         }
     }
@@ -89,9 +99,11 @@ impl Magasin for Systeme {
             match entree().and_then(|e| e.set_password(jeton)) {
                 Ok(()) => {
                     let _ = fs::remove_file(&self.fichier);
+                    fs::write(&self.temoin, b"")
+                        .map_err(|e| format!("écriture impossible : {e}"))?;
                     return Ok(Rangement::Trousseau);
                 }
-                Err(e) if !cfg!(target_os = "linux") => {
+                Err(e) if !cfg!(target_os = "linux") || self.temoin.exists() => {
                     return Err(format!(
                         "rangement du jeton dans le trousseau impossible : {e}"
                     ));

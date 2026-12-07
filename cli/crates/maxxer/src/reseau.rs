@@ -20,11 +20,21 @@ fn adresse_sure(base: &str) -> bool {
     if base.starts_with("https://") {
         return true;
     }
+    boucle_locale(base)
+}
+
+/// `http` vers la machine elle-même, sans `utilisateur@` qui cacherait un autre hôte.
+fn boucle_locale(base: &str) -> bool {
     ["http://127.0.0.1", "http://localhost", "http://[::1]"]
         .iter()
         .any(|p| {
-            base.strip_prefix(p)
-                .is_some_and(|r| r.is_empty() || r.starts_with(':') || r.starts_with('/'))
+            base.strip_prefix(p).is_some_and(|r| {
+                let port = r.split('/').next().unwrap_or("");
+                port.is_empty()
+                    || port
+                        .strip_prefix(':')
+                        .is_some_and(|n| n.parse::<u16>().is_ok())
+            })
         })
 }
 
@@ -41,12 +51,15 @@ impl Serveur {
         if !adresse_sure(&base) {
             return Err("MAXXER_API_URL doit commencer par https://".to_owned());
         }
-        let agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+            .timeout_global(Some(Duration::from_secs(30)));
+        // En clair, rien ne doit passer par un proxy.
+        if boucle_locale(&base) {
+            config = config.proxy(None);
+        }
+        let agent = config.build().into();
         Ok(Some(Serveur { base, agent }))
     }
 
@@ -83,5 +96,7 @@ mod tests {
         assert!(!adresse_sure("http://maxxer.example"));
         assert!(!adresse_sure("http://localhost.example"));
         assert!(!adresse_sure("http://127.0.0.1@maxxer.example"));
+        assert!(!adresse_sure("http://127.0.0.1:80@maxxer.example"));
+        assert!(!adresse_sure("http://localhost:x@maxxer.example"));
     }
 }

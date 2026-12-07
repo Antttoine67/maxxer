@@ -86,7 +86,7 @@ impl std::fmt::Display for ErreurEtat {
             ErreurEtat::Ecriture(e) => write!(f, "écriture de l'état local impossible : {e}"),
             ErreurEtat::Illisible(e) => write!(
                 f,
-                "l'état local (state.json) est illisible ({e}) ; rien n'a été modifié"
+                "l'état local (state.json) est illisible ({e}) ; refais maxxer login"
             ),
             ErreurEtat::VersionInconnue(v) => write!(
                 f,

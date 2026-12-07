@@ -51,14 +51,29 @@ fn noter_empreintes(dossier: &Path, releves: &[Releve]) -> Result<(), ErreurEtat
     Ok(())
 }
 
-/// Remet la file en ordre après un arrêt brutal.
-pub fn reprendre(dossier: &Path, etat: &Etat) -> Result<(), ErreurEtat> {
+/// Octets du plus ancien envoi en attente, s'il y en a un (lecture seule).
+pub fn prochain(dossier: &Path, etat: &Etat) -> Result<Option<Vec<u8>>, ErreurEtat> {
+    let seqs = en_attente(dossier).map_err(ErreurEtat::Lecture)?;
+    match seqs.into_iter().find(|s| *s < etat.next_seq) {
+        Some(seq) => fs::read(chemin(dossier, seq))
+            .map(Some)
+            .map_err(ErreurEtat::Lecture),
+        None => Ok(None),
+    }
+}
+
+/// Remet la file en ordre après un arrêt brutal. Un fichier abîmé bloque la
+/// chaîne, pour que `login` puisse repartir.
+pub fn reprendre(dossier: &Path, etat: &mut Etat) -> Result<(), ErreurEtat> {
     for seq in en_attente(dossier).map_err(ErreurEtat::Lecture)? {
         if seq >= etat.next_seq {
             fs::remove_file(chemin(dossier, seq)).map_err(ErreurEtat::Ecriture)?;
         } else {
             let octets = fs::read(chemin(dossier, seq)).map_err(ErreurEtat::Lecture)?;
-            let envoi: Envoi = serde_json::from_slice(&octets).map_err(ErreurEtat::Illisible)?;
+            let Ok(envoi) = serde_json::from_slice::<Envoi>(&octets) else {
+                etat.blocage = Some(Blocage::Conflit);
+                return etat::enregistrer(dossier, etat).map_err(ErreurEtat::Ecriture);
+            };
             noter_empreintes(dossier, &envoi.releves)?;
         }
     }

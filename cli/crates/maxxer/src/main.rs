@@ -91,7 +91,23 @@ fn dossier() -> Result<PathBuf, String> {
     etat::dossier_donnees().ok_or_else(|| "dossier de données introuvable".to_owned())
 }
 
+fn afficher(octets: &[u8]) -> Result<(), String> {
+    let mut sortie = std::io::stdout().lock();
+    sortie
+        .write_all(octets)
+        .and_then(|()| sortie.flush())
+        .map_err(|e| format!("écriture impossible : {e}"))
+}
+
 fn inspect(jour: Option<&Jour>) -> Result<(), String> {
+    // Un envoi en file est le prochain à partir : ce sont ses octets qu'on montre.
+    if let (None, Some(d)) = (jour, etat::dossier_donnees()) {
+        let etat = etat::lire_etat(&d).map_err(|e| e.to_string())?;
+        if let Some(octets) = file::prochain(&d, &etat).map_err(|e| e.to_string())? {
+            eprintln!("Envoi déjà en file, pas encore accepté :");
+            return afficher(&octets);
+        }
+    }
     let Some(releves) = lire_releves()? else {
         eprintln!("Aucun dossier de transcripts Claude Code trouvé : rien à envoyer.");
         return Ok(());
@@ -105,14 +121,7 @@ fn inspect(jour: Option<&Jour>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     match envoi {
         None => eprintln!("Rien de nouveau à envoyer."),
-        Some(envoi) => {
-            let octets = releve::serialiser(&envoi);
-            let mut sortie = std::io::stdout().lock();
-            sortie
-                .write_all(&octets)
-                .and_then(|()| sortie.flush())
-                .map_err(|e| format!("écriture impossible : {e}"))?;
-        }
+        Some(envoi) => afficher(&releve::serialiser(&envoi))?,
     }
     Ok(())
 }
@@ -128,7 +137,7 @@ fn connexion() -> Result<(), String> {
 
 fn message_blocage(blocage: Blocage) -> String {
     match blocage {
-        Blocage::Conflit => "le serveur a refusé un envoi : plus rien n'est envoyé. Refais maxxer login pour repartir avec une nouvelle machine.",
+        Blocage::Conflit => "un envoi ne peut plus partir : plus rien n'est envoyé. Refais maxxer login pour repartir avec une nouvelle machine.",
         Blocage::Revoque => "cette machine n'est plus autorisée. Refais maxxer login.",
     }
     .to_owned()
@@ -145,24 +154,32 @@ fn sync(quiet: bool) -> Result<(), String> {
         return Ok(());
     };
     let dossier = dossier()?;
-    let Some(jeton) = jeton::Systeme::nouveau(&dossier).lire()? else {
+    let magasin = jeton::Systeme::nouveau(&dossier);
+    if magasin.lire()?.is_none() {
         if !quiet {
             inspect(None)?;
         }
         dire("Rien n'a été envoyé : lance maxxer login.");
         return Ok(());
-    };
+    }
     let Some(_verrou) =
         etat::verrouiller(&dossier).map_err(|e| format!("verrou impossible : {e}"))?
     else {
         dire("Une autre synchro est en cours.");
         return Ok(());
     };
+    // Relu sous le verrou : un `login` a pu changer le jeton entre-temps.
+    let jeton = magasin
+        .lire()?
+        .ok_or("jeton introuvable ; refais maxxer login")?;
     let mut etat = etat::lire_etat(&dossier).map_err(|e| e.to_string())?;
     if let Some(blocage) = etat.blocage {
         return Err(message_blocage(blocage));
     }
-    file::reprendre(&dossier, &etat).map_err(|e| e.to_string())?;
+    file::reprendre(&dossier, &mut etat).map_err(|e| e.to_string())?;
+    if let Some(blocage) = etat.blocage {
+        return Err(message_blocage(blocage));
+    }
     etat::purger_empreintes(&dossier);
     if let Some(releves) = lire_releves()? {
         let client = envoi::client()?;
