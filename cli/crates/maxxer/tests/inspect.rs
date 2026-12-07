@@ -274,3 +274,26 @@ fn option_day_sans_activite() {
     assert!(sortie.status.success());
     assert!(sortie.stdout.is_empty());
 }
+
+#[test]
+fn plusieurs_dossiers_separes_par_des_virgules() {
+    let d = Temp::nouveau("virgules");
+    let liste = format!(
+        "{},{}",
+        fixture("machine_a").display(),
+        fixture("machine_b").display()
+    );
+    let e = envoi(&inspect(Path::new(&liste), &d.0, &[]));
+    let n: usize = e["releves"]
+        .as_array()
+        .expect("releves")
+        .iter()
+        .map(|r| r["fingerprints"]["new"].as_array().expect("new").len())
+        .sum();
+    let seul = envoi(&inspect(&fixture("machine_a"), &d.0, &[]));
+    let n_seul = seul["releves"][0]["fingerprints"]["new"]
+        .as_array()
+        .expect("new")
+        .len();
+    assert!(n > n_seul);
+}

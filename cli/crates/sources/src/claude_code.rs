@@ -39,10 +39,20 @@ impl Emplacements {
     /// `~/.config/claude`.
     pub fn par_defaut() -> Self {
         if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-            let dir = PathBuf::from(dir);
+            // Plusieurs dossiers possibles, séparés par des virgules.
+            let dossiers: Vec<PathBuf> = dir
+                .to_string_lossy()
+                .split(',')
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .collect();
             return Emplacements {
-                projets: vec![dir.join("projects")],
-                config: Some(dir.join(".claude.json")),
+                projets: dossiers.iter().map(|d| d.join("projects")).collect(),
+                config: dossiers
+                    .iter()
+                    .map(|d| d.join(".claude.json"))
+                    .find(|c| c.is_file()),
             };
         }
         let Some(home) = dossier_personnel() else {
