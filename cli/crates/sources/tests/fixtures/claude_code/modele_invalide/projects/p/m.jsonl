@@ -1,0 +1,2 @@
+{"type":"assistant","uuid":"m1","sessionId":"sm","version":"2.1.335","timestamp":"2026-11-24T08:00:00.000Z","requestId":"req_m1","message":{"id":"msg_m1","model":"claude-opus-4-5","usage":{"input_tokens":1,"output_tokens":1}}}
+{"type":"assistant","uuid":"m2","sessionId":"sm","version":"2.1.335","timestamp":"2026-11-24T08:00:05.000Z","requestId":"req_m2","message":{"id":"msg_m2","model":"not a valid model! SECRET","usage":{"input_tokens":1000,"output_tokens":1000}}}

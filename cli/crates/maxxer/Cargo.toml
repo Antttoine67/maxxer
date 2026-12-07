@@ -1,0 +1,20 @@
+[package]
+name = "maxxer"
+description = "Capteur maxxer : montre et envoie les chiffres agrégés de l'usage des outils IA de code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+releve.workspace = true
+sources.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

@@ -1,0 +1,32 @@
+name: cli
+
+on:
+  push:
+    paths: ["cli/**", "contracts/**", ".github/workflows/cli.yml"]
+  pull_request:
+    paths: ["cli/**", "contracts/**", ".github/workflows/cli.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      # rustup lit cli/rust-toolchain.toml et installe la version épinglée.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked

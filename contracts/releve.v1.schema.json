@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:maxxer:contracts:releve:v1",
+  "title": "maxxer — Envoi de relevés v1",
+  "description": "Corps exact d'un POST du CLI maxxer vers l'API d'ingestion (AD-2, AD-3). Un envoi porte 1 à 64 relevés ; un relevé = une machine × un jour UTC × un outil. Les compteurs sont des cumuls du jour au moment de l'extraction ; les empreintes sont seulement celles nouvelles depuis l'envoi précédent. Liste blanche stricte : aucune propriété additionnelle n'est admise, aucune chaîne libre (INV-1). La machine est identifiée par son jeton (AD-6), jamais par le corps.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "seq", "prev_hash", "client", "releves"],
+  "properties": {
+    "schema_version": {
+      "description": "Version du contrat. Changement incompatible = v2 (AD-2).",
+      "const": 1
+    },
+    "seq": {
+      "description": "Numéro d'envoi de la machine, strictement croissant de 1 en 1, à partir de 1.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "prev_hash": {
+      "description": "SHA-256 (hex minuscule) des octets exacts du corps de l'envoi seq-1 ; null pour seq = 1.",
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/sha256_hex" }
+      ]
+    },
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cli_version", "os", "arch"],
+      "properties": {
+        "cli_version": { "$ref": "#/$defs/semver" },
+        "os": { "enum": ["windows", "macos", "linux"] },
+        "arch": { "enum": ["x86_64", "aarch64"] }
+      }
+    },
+    "releves": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/releve" }
+    }
+  },
+  "$defs": {
+    "releve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "day", "tool", "tool_versions", "parser", "models",
+        "human_messages", "assistant_messages", "subagent_messages",
+        "hours", "human_gaps", "fingerprints", "plan", "rate_limits"
+      ],
+      "properties": {
+        "day": {
+          "description": "Jour UTC (ISO 8601, AAAA-MM-JJ).",
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "tool": { "enum": ["claude_code", "codex"] },
+        "tool_versions": {
+          "description": "Versions de l'outil vues ce jour-là (Claude Code `version`, Codex `cli_version`).",
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/semver" }
+        },
+        "parser": {
+          "description": "Santé du parsing, pour détecter un changement de format (risque « format local qui change »).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "files_read", "lines_parsed", "lines_skipped"],
+          "properties": {
+            "version": { "type": "integer", "minimum": 1, "description": "Version du parser de cet outil dans le crate `sources`." },
+            "files_read": { "$ref": "#/$defs/count" },
+            "lines_parsed": { "$ref": "#/$defs/count" },
+            "lines_skipped": { "$ref": "#/$defs/count", "description": "Lignes illisibles ou au format inconnu, ignorées." }
+          }
+        },
+        "models": {
+          "description": "Tokens par modèle, cumul du jour, après dédup (Claude : message.id + requestId ; Codex : différences sur total_token_usage, forks non recomptés).",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/model_usage" }
+        },
+        "human_messages": {
+          "$ref": "#/$defs/count",
+          "description": "Messages tapés par l'humain (hors résultats d'outils, messages méta et sous-agents)."
+        },
+        "assistant_messages": {
+          "$ref": "#/$defs/count",
+          "description": "Réponses assistant dédupliquées, sous-agents compris."
+        },
+        "subagent_messages": {
+          "$ref": "#/$defs/count",
+          "description": "Part de assistant_messages produite par des sous-agents (Claude `subagents/`, sidechain)."
+        },
+        "hours": {
+          "description": "Rythme humain en 24 tranches horaires UTC ; l'index est l'heure (0 = 00:00–00:59 UTC).",
+          "type": "array",
+          "minItems": 24,
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["human_messages", "assistant_messages", "active_minutes"],
+            "properties": {
+              "human_messages": { "$ref": "#/$defs/count" },
+              "assistant_messages": { "$ref": "#/$defs/count" },
+              "active_minutes": {
+                "description": "Minutes de cette heure contenant au moins un message humain.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60
+              }
+            }
+          }
+        },
+        "human_gaps": {
+          "description": "Histogramme des écarts entre deux messages humains consécutifs d'une même session, sur le jour.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lt_10s", "s10_to_60s", "m1_to_5m", "m5_to_30m", "gt_30m"],
+          "properties": {
+            "lt_10s": { "$ref": "#/$defs/count" },
+            "s10_to_60s": { "$ref": "#/$defs/count" },
+            "m1_to_5m": { "$ref": "#/$defs/count" },
+            "m5_to_30m": { "$ref": "#/$defs/count" },
+            "gt_30m": { "$ref": "#/$defs/count" }
+          }
+        },
+        "fingerprints": {
+          "description": "Empreintes des réponses nouvelles depuis l'envoi précédent, pour la dédup entre machines (AD-3). Claude : SHA-256(\"maxxer:v1:claude_code:\" + message.id + \":\" + requestId). Codex : SHA-256(\"maxxer:v1:codex:\" + session_id + \":\" + cumul total_token_usage.total de l'événement). Tronquées aux 128 premiers bits, en hex minuscule, triées.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["algo", "new"],
+          "properties": {
+            "algo": { "const": "sha256-128" },
+            "new": {
+              "type": "array",
+              "maxItems": 50000,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+            }
+          }
+        },
+        "plan": {
+          "description": "Indice de plan lu localement, non prouvé (INV-4). Claude : ~/.claude.json oauthAccount.organizationRateLimitTier ; Codex : rate_limits.plan_type. null si absent.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "value"],
+              "properties": {
+                "source": { "enum": ["claude_oauth", "codex_rate_limits"] },
+                "value": { "type": "string", "pattern": "^[a-z0-9_-]{1,40}$" }
+              }
+            }
+          ]
+        },
+        "rate_limits": {
+          "description": "Codex seulement : dernier instantané rate_limits du jour, pour le recoupement tokens ↔ used_percent. null pour Claude Code ou si absent.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["primary", "secondary"],
+              "properties": {
+                "primary": { "$ref": "#/$defs/rate_window" },
+                "secondary": { "$ref": "#/$defs/rate_window" }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "tool": { "const": "claude_code" } } },
+          "then": { "properties": { "rate_limits": { "type": "null" } } }
+        }
+      ]
+    },
+    "model_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model", "input_tokens", "output_tokens", "cache_read_tokens",
+        "cache_write_tokens", "reasoning_tokens", "assistant_messages"
+      ],
+      "properties": {
+        "model": {
+          "description": "Identifiant de modèle tel qu'écrit par l'outil (ex. claude-opus-…, gpt-…). Motif strict : pas de texte libre.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$"
+        },
+        "input_tokens": { "$ref": "#/$defs/tokens", "description": "Claude input_tokens ; Codex input moins cached_input." },
+        "output_tokens": { "$ref": "#/$defs/tokens", "description": "Sortie, réflexion comprise." },
+        "cache_read_tokens": { "$ref": "#/$defs/tokens", "description": "Claude cache_read_input_tokens ; Codex cached_input." },
+        "cache_write_tokens": { "$ref": "#/$defs/tokens", "description": "Claude cache_creation_input_tokens ; Codex cache_write_input." },
+        "reasoning_tokens": { "$ref": "#/$defs/tokens", "description": "Dont réflexion, déjà inclus dans output_tokens (Claude thinking_tokens ; Codex reasoning_output)." },
+        "assistant_messages": { "$ref": "#/$defs/count" }
+      }
+    },
+    "rate_window": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["used_percent", "window_minutes", "resets_at"],
+          "properties": {
+            "used_percent": { "type": "number", "minimum": 0, "maximum": 10000 },
+            "window_minutes": { "type": "integer", "minimum": 1, "maximum": 100000 },
+            "resets_at": {
+              "description": "Fin de fenêtre calculée par le serveur du fournisseur, UTC arrondie à la minute.",
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z$"
+            }
+          }
+        }
+      ]
+    },
+    "tokens": {
+      "description": "Entier 64 bits non signé, jamais de flottant.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}(-[0-9A-Za-z.-]{1,32})?$"
+    }
+  }
+}

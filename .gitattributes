@@ -1,0 +1,5 @@
+* text=auto
+# Fixtures et schéma : octets identiques sur toutes les plateformes.
+*.jsonl text eol=lf
+*.json text eol=lf
+*.fp binary
