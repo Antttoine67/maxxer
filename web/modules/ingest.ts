@@ -95,16 +95,26 @@ function realDay({ day }: { day: string }): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
 }
 
-/** Chaque compteur d'une machine-jour vaut le maximum reçu. */
+/** Chaque compteur d'une machine-jour vaut le maximum reçu ; une baisse est signalée. */
 async function store(tx: Query, machine: number, releve: any): Promise<void> {
   const key = [machine, releve.day, releve.tool];
+  await flagFall(tx, key, releve);
+  const gaps = Object.values(releve.human_gaps as Record<string, number>);
+  const values = {
+    human_messages: releve.human_messages,
+    assistant_messages: releve.assistant_messages,
+    subagent_messages: releve.subagent_messages,
+    active_hours: releve.hours.filter((h: any) => h.human_messages + h.assistant_messages > 0).length,
+    quick_gaps: releve.human_gaps.lt_10s,
+    total_gaps: gaps.reduce((a, b) => a + b, 0),
+  };
+  const columns = Object.keys(values);
   await tx.query(
-    `INSERT INTO machine_days AS m VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO machine_days AS m (machine_id, day, tool, ${columns.join(", ")})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (machine_id, day, tool) DO UPDATE SET
-       human_messages = greatest(m.human_messages, excluded.human_messages),
-       assistant_messages = greatest(m.assistant_messages, excluded.assistant_messages),
-       subagent_messages = greatest(m.subagent_messages, excluded.subagent_messages)`,
-    [...key, releve.human_messages, releve.assistant_messages, releve.subagent_messages],
+       ${columns.map((c) => `${c} = greatest(m.${c}, excluded.${c})`).join(", ")}`,
+    [...key, ...Object.values(values)],
   );
   const keep = COUNTERS.map((c) => `${c} = greatest(m.${c}, excluded.${c})`).join(", ");
   for (const model of releve.models) {
@@ -119,5 +129,26 @@ async function store(tx: Query, machine: number, releve: any): Promise<void> {
     `INSERT INTO fingerprints (fingerprint, machine_id)
      SELECT f, $2 FROM unnest($1::text[]) AS f ON CONFLICT DO NOTHING`,
     [releve.fingerprints.new, machine],
+  );
+}
+
+async function flagFall(tx: Query, key: unknown[], releve: any): Promise<void> {
+  const { rows } = await tx.query(
+    "SELECT model, input_tokens, output_tokens, cache_write_tokens FROM machine_day_models WHERE machine_id = $1 AND day = $2 AND tool = $3",
+    key,
+  );
+  const fell = rows.some((old) => {
+    const now = releve.models.find((m: any) => m.model === old.model);
+    return (
+      !now ||
+      ["input_tokens", "output_tokens", "cache_write_tokens"].some((c) => now[c] < Number(old[c]))
+    );
+  });
+  if (!fell) return;
+  await tx.query(
+    `INSERT INTO signals (player, type, day, strong)
+     SELECT pseudo, 'falling_totals', $2, false FROM machines WHERE id = $1 AND pseudo IS NOT NULL
+     ON CONFLICT DO NOTHING`,
+    [key[0], releve.day],
   );
 }

@@ -51,6 +51,7 @@ h2 { font-size: 1.7rem; letter-spacing: -0.02em; margin: 4.5rem 0 1.25rem; text-
 .list { list-style: none; margin: 0 auto; padding: 0; max-width: 560px; display: grid; gap: 0.6rem; }
 .list a { display: grid; grid-template-columns: 2rem 56px 1fr auto; gap: 0.75rem; align-items: center; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 1.1rem 0.6rem 0.8rem; }
 .list a:hover { border-color: var(--violet); }
+.list a.plain { display: flex; justify-content: space-between; }
 .place { font-weight: 700; color: var(--muted); text-align: center; }
 .avatar { background: var(--ink); border-radius: 8px; padding: 3px; }
 .avatar svg { display: block; width: 100%; }

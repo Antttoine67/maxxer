@@ -66,7 +66,7 @@ export async function deviceToken(db: Db, request: Request): Promise<Response> {
 }
 
 /** Sans secret d'au moins 16 caractères, aucune validation n'est possible. */
-function isAdmin(given: string): boolean {
+export function isAdmin(given: string): boolean {
   const secret = process.env.MAXXER_ADMIN_SECRET ?? "";
   return secret.length >= 16 && timingSafeEqual(Buffer.from(sha256(given)), Buffer.from(sha256(secret)));
 }

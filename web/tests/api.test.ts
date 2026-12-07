@@ -4,23 +4,27 @@ import { test } from "node:test";
 import { openDb } from "../modules/db.ts";
 import { receiveReport } from "../modules/ingest.ts";
 import { division, leaderboard } from "../modules/boards.ts";
+import { reviewSignals } from "../modules/admin.ts";
+import { openSignals, recompute, type Thresholds } from "../modules/score.ts";
 import { approve, deviceCode, deviceToken, sha256 } from "../modules/players.ts";
 
 process.env.MAXXER_ADMIN_SECRET = "secret-de-test-0123456789";
-const db = await openDb("");
+const db = await openDb(process.env.TEST_DATABASE_URL ?? "");
+// Base propre, même sur un PostgreSQL déjà utilisé par une exécution précédente.
+await db.query("TRUNCATE device_requests, machines, scores, signals RESTART IDENTITY CASCADE");
 
 const post = (body: string, headers: Record<string, string> = {}) =>
   new Request("http://localhost/x", { method: "POST", body, headers });
-const approval = (user_code: string, secret: string) =>
-  post(new URLSearchParams({ user_code, secret, pseudo: "kevin" }).toString());
+const approval = (user_code: string, secret: string, pseudo = "kevin") =>
+  post(new URLSearchParams({ user_code, secret, pseudo }).toString());
 
-async function login(): Promise<string> {
+async function login(pseudo = "kevin"): Promise<string> {
   const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: "a".repeat(64) };
   const code = await (await deviceCode(db, post(JSON.stringify(demand)))).json();
   const ask = () => deviceToken(db, post(JSON.stringify({ device_code: code.device_code })));
   assert.equal((await (await ask()).json()).error, "authorization_pending");
   assert.equal((await approve(db, approval(code.user_code, "mauvais"))).status, 403);
-  assert.equal((await approve(db, approval(code.user_code, process.env.MAXXER_ADMIN_SECRET!))).status, 200);
+  assert.equal((await approve(db, approval(code.user_code, process.env.MAXXER_ADMIN_SECRET!, pseudo))).status, 200);
   const { access_token } = await (await ask()).json();
   assert.equal((await (await ask()).json()).error, "expired_token");
   return access_token;
@@ -86,9 +90,32 @@ test("connexion, chaîne et machine-jour", async () => {
   assert.equal((await send("x".repeat((1 << 20) + 1)))[0], 413);
 });
 
+const LIMITS: Thresholds = {
+  maxDailyTokens: 50_000_000,
+  sharedShare: 0.5,
+  sharedMinimum: 3,
+  restHours: 22,
+  restDays: 3,
+  quickShare: 0.8,
+  quickMinimum: 20,
+};
+const today = new Date().toISOString().slice(0, 10);
+
+/** Un envoi d'un seul relevé, modifiable avant sérialisation. */
+async function play(pseudo: string, change: (releve: any) => void = () => {}) {
+  const token = await login(pseudo);
+  const body = JSON.parse(envoi(1, null, 100, today));
+  body.releves[0].fingerprints.new = [sha256(pseudo).slice(0, 32)];
+  change(body.releves[0]);
+  const response = await receiveReport(db, post(JSON.stringify(body), { Authorization: `Bearer ${token}` }));
+  assert.equal(response.status, 200);
+}
+
+const reset = () => db.query("TRUNCATE machines, scores, signals RESTART IDENTITY CASCADE");
+const raised = async () => (await openSignals(db)).map((s) => `${s.player} ${s.type}`);
+
 test("classement : après l'inscription seulement, sans compter deux fois", async () => {
-  await db.query("DELETE FROM machines");
-  const today = new Date().toISOString().slice(0, 10);
+  await reset();
   // Deux connexions de la même installation renvoient les mêmes jours.
   for (let i = 0; i < 2; i++) {
     const token = await login();
@@ -97,7 +124,69 @@ test("classement : après l'inscription seulement, sans compter deux fois", asyn
     assert.equal((await receiveReport(db, post(old, auth))).status, 200);
     assert.equal((await receiveReport(db, post(envoi(2, sha256(old), 100, today), auth))).status, 200);
   }
-  assert.deepEqual(await leaderboard(db), [{ pseudo: "kevin", tokens: 102, messages: 1 }]);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await leaderboard(db), [{ pseudo: "kevin", tokens: 102, messages: 1, open: false }]);
   assert.equal(division(0, 1), "Diamant");
   assert.equal(division(99, 100), "Bronze");
+});
+
+test("score : un agent laissé seul rapporte moins", async () => {
+  await reset();
+  const volume = (messages: number) => (r: any) => {
+    r.models[0].input_tokens = 1_999_998;
+    r.human_messages = messages;
+  };
+  await play("pilote", volume(10));
+  await play("seul", volume(1));
+  await recompute(db, LIMITS);
+  assert.deepEqual(
+    (await leaderboard(db)).map((p) => [p.pseudo, p.tokens]),
+    [["pilote", 2_000_000], ["seul", 380_000]],
+  );
+});
+
+test("signaux : fort ou deux faibles mènent en Open, un humain peut lever", async () => {
+  await reset();
+  await play("honnete");
+  await play("gonfle", (r) => (r.models[0].input_tokens = 900_000_000));
+  await play("copieur", (r) => {
+    r.fingerprints.new = ["a", "b", "c"].map((x) => sha256(x).slice(0, 32));
+  });
+  await play("second", (r) => {
+    r.fingerprints.new = ["a", "b", "c"].map((x) => sha256(x).slice(0, 32));
+  });
+  const quick = (r: any) => (r.human_gaps.lt_10s = 40);
+  await play("presse", quick);
+  await play("robot", (r) => {
+    quick(r);
+    r.hours = r.hours.map(() => ({ human_messages: 1, assistant_messages: 1, active_minutes: 60 }));
+  });
+  await recompute(db, { ...LIMITS, restDays: 1 });
+  assert.deepEqual(await raised(), [
+    "gonfle impossible_volume",
+    "presse machine_rhythm",
+    "robot machine_rhythm",
+    "robot no_rest",
+    "second shared_fingerprints",
+  ]);
+  const open = (await leaderboard(db)).filter((p) => p.open).map((p) => p.pseudo).sort();
+  assert.deepEqual(open, ["gonfle", "robot", "second"]);
+
+  const review = (fields: Record<string, string>) =>
+    reviewSignals(db, post(new URLSearchParams(fields).toString()));
+  assert.equal((await review({ secret: "faux" })).status, 403);
+  const secret = process.env.MAXXER_ADMIN_SECRET!;
+  assert.equal((await review({ secret, pseudo: "gonfle", type: "impossible_volume" })).status, 200);
+  await recompute(db, LIMITS);
+  assert.equal((await leaderboard(db)).find((p) => p.pseudo === "gonfle")!.open, false, "reste levé");
+});
+
+test("signaux : un cumul qui baisse est signalé, le maximum est gardé", async () => {
+  await reset();
+  const token = await login();
+  const auth = { Authorization: `Bearer ${token}` };
+  const first = envoi(1, null, 500, today);
+  await receiveReport(db, post(first, auth));
+  await receiveReport(db, post(envoi(2, sha256(first), 5, today), auth));
+  assert.deepEqual(await raised(), ["kevin falling_totals"]);
 });

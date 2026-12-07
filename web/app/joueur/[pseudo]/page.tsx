@@ -7,18 +7,27 @@ export const dynamic = "force-dynamic";
 
 export default async function PlayerPage({ params }: { params: Promise<{ pseudo: string }> }) {
   const { pseudo } = await params;
-  const players = await leaderboard(await db());
-  const index = players.findIndex((p) => p.pseudo === pseudo);
-  if (index < 0) notFound();
-  const player = players[index];
+  const all = await leaderboard(await db());
+  const found = all.find((p) => p.pseudo === pseudo);
+  if (!found) notFound();
+  // Les rangs et les divisions ne comptent que Ranked.
+  const players = all.filter((p) => !p.open);
+  const index = players.indexOf(found);
+  const player = found;
   const above = players[index - 1];
   return (
     <main className="solo">
-      <PlayerCard {...player} rank={index + 1} division={division(index, players.length)} />
+      <PlayerCard
+        {...player}
+        rank={player.open ? undefined : index + 1}
+        division={player.open ? "Bronze" : division(index, players.length)}
+      />
       <p className="goal">
-        {above
-          ? `Plus que ${format(above.tokens - player.tokens)} tokens pour passer devant ${above.pseudo}.`
-          : "En tête du classement."}
+        {player.open
+          ? "En Open : chiffres en attente de vérification."
+          : above
+            ? `Plus que ${format(above.tokens - player.tokens)} points pour passer devant ${above.pseudo}.`
+            : "En tête du classement."}
       </p>
       <a className="cta" href="/#rejoindre">Obtenir ma carte</a>
     </main>

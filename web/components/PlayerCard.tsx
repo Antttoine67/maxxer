@@ -24,7 +24,7 @@ export function PlayerCard(props: {
         <h3>{pseudo}</h3>
         <dl>
           <div>
-            <dt>Tokens</dt>
+            <dt>Score</dt>
             <dd>{tokens === undefined ? "?" : format(tokens)}</dd>
           </div>
           <div>

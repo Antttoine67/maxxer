@@ -1,43 +1,32 @@
-// Classement provisoire : entrée + sortie + écriture de cache, des jours depuis
-// l'inscription (INV-5). La formule des « tokens pilotés » reste à définir.
+// Classement en tokens pilotés, séparé en Ranked et Open (AD-26).
 import type { Db } from "./db.ts";
 
 export interface Player {
   pseudo: string;
   tokens: number;
   messages: number;
+  open: boolean;
 }
 
 export async function leaderboard(db: Db): Promise<Player[]> {
-  // Une installation reconnectée renvoie les mêmes jours : maximum, pas somme.
+  // Open : un signal fort, ou deux signaux faibles de types différents.
   const { rows } = await db.query(`
-    WITH joined AS (
-      SELECT pseudo, min((created_at AT TIME ZONE 'UTC')::date) AS since
-      FROM machines WHERE pseudo IS NOT NULL GROUP BY pseudo
-    ),
-    per_day AS (
-      SELECT m.pseudo, m.installation_id, d.day, d.tool, d.model,
-             max(d.input_tokens + d.output_tokens + d.cache_write_tokens) AS tokens
-      FROM machine_day_models d JOIN machines m ON m.id = d.machine_id
-      JOIN joined j ON j.pseudo = m.pseudo AND d.day >= j.since
-      WHERE NOT m.revoked
-      GROUP BY 1, 2, 3, 4, 5
-    ),
-    human AS (
-      SELECT pseudo, sum(n) AS messages FROM (
-        SELECT m.pseudo, max(d.human_messages) AS n
-        FROM machine_days d JOIN machines m ON m.id = d.machine_id
-        JOIN joined j ON j.pseudo = m.pseudo AND d.day >= j.since
-        WHERE NOT m.revoked
-        GROUP BY m.pseudo, m.installation_id, d.day, d.tool
-      ) x GROUP BY pseudo
+    WITH flagged AS (
+      SELECT player FROM signals WHERE cleared_at IS NULL GROUP BY player
+      HAVING bool_or(strong) OR count(DISTINCT type) >= 2
     )
-    SELECT p.pseudo, sum(p.tokens) AS tokens, coalesce(h.messages, 0) AS messages
-    FROM per_day p LEFT JOIN human h ON h.pseudo = p.pseudo
-    GROUP BY p.pseudo, h.messages
-    ORDER BY tokens DESC, p.pseudo
+    SELECT s.player, sum(s.piloted_tokens) AS tokens, sum(s.human_messages) AS messages,
+           bool_or(f.player IS NOT NULL) AS open
+    FROM scores s LEFT JOIN flagged f USING (player)
+    GROUP BY s.player
+    ORDER BY tokens DESC, s.player
     LIMIT 100`);
-  return rows.map((r) => ({ pseudo: r.pseudo, tokens: Number(r.tokens), messages: Number(r.messages) }));
+  return rows.map((r) => ({
+    pseudo: r.player,
+    tokens: Number(r.tokens),
+    messages: Number(r.messages),
+    open: r.open,
+  }));
 }
 
 export const DIVISIONS = ["Diamant", "Platine", "Or", "Argent", "Bronze"] as const;

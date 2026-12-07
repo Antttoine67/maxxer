@@ -1,6 +1,6 @@
 # maxxer — serveur
 
-Reçoit les envois de `maxxer sync`. Pas encore de classement ni de connexion GitHub.
+Reçoit les envois de `maxxer sync`. Calcule le score en tokens pilotés et range en Ranked ou Open. Pas encore de connexion GitHub.
 
 ## En local
 
@@ -21,6 +21,13 @@ Déployer le dépôt entier : le serveur lit `db/` et `contracts/`.
 | `DATABASE_URL` | Base PostgreSQL |
 | `MAXXER_PUBLIC_URL` | Adresse publique, par exemple `https://maxxer.exemple.fr` |
 | `MAXXER_ADMIN_SECRET` | Au moins 16 caractères ; sert à valider les machines sur `/device` |
+
+| `MAXXER_SIGNALS` | Seuils anti-triche en JSON ; sans elle, aucun contrôle. Privée : jamais dans le dépôt |
+
+Clés de `MAXXER_SIGNALS` : `maxDailyTokens`, `sharedShare`, `sharedMinimum`, `restHours`, `restDays`,
+`quickShare`, `quickMinimum`. En local, la mettre dans `web/.env.local`.
+
+La page `/admin` liste les signaux et permet de les lever.
 
 ```sh
 cd web

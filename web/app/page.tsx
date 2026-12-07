@@ -2,11 +2,14 @@ import { PlayerCard, format } from "../components/PlayerCard.tsx";
 import { Companion } from "../components/Companion.tsx";
 import { DIVISIONS, division, leaderboard } from "../modules/boards.ts";
 import { db } from "../modules/db.ts";
+import { FORMULA } from "../modules/score.ts";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const players = await leaderboard(await db());
+  const all = await leaderboard(await db());
+  const players = all.filter((p) => !p.open);
+  const open = all.filter((p) => p.open);
   const podium = players.slice(0, 3);
   return (
     <main>
@@ -48,7 +51,7 @@ export default async function Home() {
                     <span className="who">
                       <strong>{p.pseudo}</strong>
                       <small>
-                        à {format(above.tokens - p.tokens)} tokens de {above.pseudo}
+                        à {format(above.tokens - p.tokens)} points de {above.pseudo}
                       </small>
                     </span>
                     <span className="score">{format(p.tokens)}</span>
@@ -57,6 +60,23 @@ export default async function Home() {
               );
             })}
           </ol>
+        </section>
+      )}
+
+      {open.length > 0 && (
+        <section>
+          <h2>Open</h2>
+          <p className="lead">Chiffres inhabituels : visibles ici, hors du classement tant qu’ils ne sont pas vérifiés.</p>
+          <ul className="list">
+            {open.map((p) => (
+              <li key={p.pseudo}>
+                <a href={`/joueur/${p.pseudo}`} className="plain">
+                  <strong>{p.pseudo}</strong>
+                  <span className="score">{format(p.tokens)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -83,8 +103,8 @@ maxxer sync      # envoyer`}
         </pre>
         <p className="note">
           Jamais de prompts, de réponses, de code, de chemins ni d’adresses e-mail : seulement des compteurs, des noms de
-          modèles et des empreintes illisibles. Classement provisoire, sans contrôle anti-triche : tokens d’entrée, de
-          sortie et d’écriture de cache depuis l’inscription.
+          modèles et des empreintes illisibles. Score : chaque message que tu écris débloque{" "}
+          {format(FORMULA.quota)} tokens comptés en entier ; au-delà, ils comptent pour un dixième.
         </p>
       </section>
     </main>
