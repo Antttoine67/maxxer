@@ -1,0 +1,11 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Sarah voit son rang estimé sans rien envoyer"
+description = "maxxer rank télécharge l'histogramme public et affiche le rang estimé calculé en local, sans compte et sans aucune donnée d'usage envoyée."
+verify = "Contre l'histogramme publié par E03, rank affiche un rang cohérent avec les agrégats locaux et la capture réseau ne montre qu'un GET sans corps."
+after = ["epic-capteur-cli"]
+risk = "low"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-7, AD-23)"]
+notes = ["Déplacée depuis epic-capteur-cli le 2026-12-06 (porte R8 de cet epic) : elle attend l'histogramme public de E03."]
+refine = true

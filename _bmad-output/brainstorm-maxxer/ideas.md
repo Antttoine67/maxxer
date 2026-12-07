@@ -1,0 +1,93 @@
+---
+topic: maxxer — leaderboard compétitif d'usage des outils IA (CLI/TUI Rust + site Next.js)
+goal: Rendre le projet ultra viral sur X par le bouche-à-oreille pour construire le personal brand; monétisation secondaire via pubs directes IA
+mode: partner
+created: 2026-12-03T17:42
+status: complete
+---
+
+- (idea by user) CLI Rust ultra léger qui lit les stats locales de Claude Code/Desktop, Codex, Antigravity, Cursor et les envoie au backend
+- (idea by user) Leaderboard très compétitif: tokens, conversations, messages, modèles
+- (idea by user) Achievements débloquables
+- (idea by user) Compagnon type Tamagotchi qui monte de niveau avec l'usage IA
+- (idea by user) Objets à collectionner avec raretés (commun → ultra rare)
+- (idea by user) Marketplace éventuel (pas sûr que ce soit une bonne idée)
+- (idea by user) Image de partage stylée en un clic sur X/réseaux quand un achievement tombe
+- (idea by user) Invitations entre amis pour comparer leurs stats
+- (idea by user) TUI Rust pour voir son compagnon et le leaderboard dans le terminal
+- (idea by user) Site principal Next.js, hébergé OVH ou Azure
+- (idea by user) Pubs vendues en direct à des acteurs IA plutôt que Google Ads
+- (question by user) Anti-triche: fichiers locaux modifiables — utiliser stats serveur des fournisseurs (OpenAI), signatures des thinking blocks Anthropic, cohérence avec le plan d'abonnement?
+- (question by user) RGPD: ne jamais envoyer les conversations; comment valider sans elles?
+- (question by user) Version desktop: simple script à lancer ou app?
+- (direction) Batch choisi par le coach: Cross-Pollination, Persona Journey, Chaos Engineering (anti-triche), What If Scenarios
+- (direction) Session loose (pas d'initiative), en français
+- (technique) started Cross-Pollination
+- (idea by coach) AI Wrapped mensuel façon Spotify Wrapped: slides verticales partageables (tokens, modèle favori, heure de pointe, top % national)
+- (insight by user) Un rendez-vous mensuel/annuel ne suffit pas: il faut une boucle quotidienne pour que les gens reviennent souvent
+- (idea by coach) Daily Drop façon Wordle: chaque jour une carte/stat du jour à partager en emoji-grid copiable (🟩 tokens, 🔥 streak) + streak façon Duolingo que le compagnon protège
+- (direction by user) Daily drop / streak / consultation pendant qu'on code = mécaniques secondaires, pas le cœur du produit
+- (idea by coach) Saisons classées façon LoL: reset tous les ~2 mois, divisions Bronze→Maxxer (top 100), ligues de ~50 joueurs pour toujours avoir un rival atteignable, promotion/relégation + récompense exclusive de fin de saison
+- (decision by user) Le classement est LE cœur du produit; compagnon, collection, streak, drops = secondaires
+- (idea by coach) Plusieurs classements en parallèle: mondial, pays/ville, école/entreprise, entre amis, par outil (Claude/Codex/Cursor), par modèle
+- (idea by user) Classement efficacité: ratio tokens par message
+- (idea by coach) Styles de maxxer: le ratio tokens/message classe les joueurs en archétypes (Sniper = peu de messages, énormes résultats; Bulldozer = volume brut; Chirurgien = précision) chacun avec son classement et son badge partageable
+- (question by coach) Le ratio tokens/message: haut = efficace (un prompt déclenche un gros travail agentique) ou bas = efficace (sobre)? Et un ratio peut se truquer (1 seul message énorme)
+- (decision by user) Deux classements d'efficacité opposés: Levier (max de travail IA par message) vs Sobriété (résultat avec le moins de tokens)
+- (idea by coach) Guerre de factions saisonnière façon Pokémon Go/Splatfest: chaque joueur choisit un camp (Levier vs Sobriété, ou Claude vs Codex), score collectif cumulé, le camp gagnant reçoit un cosmétique exclusif pour son compagnon
+- (idea by user) Factions issues des guerres de devs: Vim vs Emacs, Tabs vs Spaces, Mac vs Linux
+- (idea by coach) Factions déclarées (identité choisie, ex. Vim/Emacs) vs factions détectées auto par le CLI (OS, outil IA, fuseau horaire EU vs US) — les détectées sont infalsifiables et servent de score collectif
+- (technique) started Persona Journey
+- (idea by user) Montée de division = carte stylée où le compagnon évolue visuellement (forme Diamant)
+- (idea by coach) Évolution du compagnon liée à la division (façon évolution Pokémon), animation d'évolution à la promotion, carte format trading card holographique; le lien partagé sur X affiche la carte en preview (OG image) + CTA 'bats-moi'
+- (idea by user) Carte partagée: stats en gros + rang de Kevin comparé à celui qui regarde (Sarah)
+- (idea by coach) Lien de défi personnalisé: la page d'arrivée dit 'Kevin est Diamant #312 — lance 1 commande pour voir si tu le bats'; le CLI calcule le rang estimé de Sarah en local sans compte, affiche 'tu bats Kevin de 12%' puis propose de créer le compte pour réclamer la place et notifier Kevin
+- (insight by coach) Révéler la valeur (son propre rang) AVANT l'inscription réduit la friction: l'inscription devient 'réclamer' plutôt que 'essayer'
+- (idea by user) Confiance: CLI open source + n'envoyer que des chiffres agrégés, jamais de contenu
+- (idea by coach) Mode 'maxxer --dry-run' / 'maxxer inspect' qui affiche le JSON exact qui partirait avant tout envoi; schéma du payload publié; builds reproductibles signés
+- (insight by coach) Tension clé: open source + chiffres seuls = rassurant pour Thomas MAIS donne au tricheur la recette exacte du payload à forger — l'anti-triche ne peut pas reposer sur le secret du client
+- (technique) started Chaos Engineering (anti-triche)
+- (idea by user) Attaque #1: modifier le fichier de stats local pour gonfler les tokens
+- (idea by coach) Défense 'physique': plafonds de plausibilité — débit max de tokens/s par session et par modèle, nombre de sessions parallèles réaliste, cohérence tokens/messages/durée, quotas réels du plan (Pro/Max) sur fenêtres de 5h/semaine
+- (idea by coach) Défense 'temps réel': ne compter que l'usage à partir de l'inscription, synchro fréquente par petits deltas horodatés; l'historique rétroactif n'est qu'un 'score d'import' non classé — forger devient un travail quotidien au lieu d'une édition unique
+- (idea by coach) Défense 'chaîne': chaque delta envoyé inclut le hash du précédent et les IDs de messages/requêtes (msg_/req_) dédupliqués côté serveur — impossible de réécrire le passé ou de rejouer les mêmes messages
+- (idea by coach) Attaque #2 'faux réaliste': script qui forge des deltas juste sous les plafonds de plausibilité, avec faux IDs msg_/req_ au bon format — parade: vérification par échantillonnage (preuve côté fournisseur sur un % aléatoire des IDs)
+- (idea by coach) Attaque #3 'ferme à tokens': bot qui fait tourner des agents Claude Code/Codex 24/7 sur des tâches bidon — usage 100% réel donc indétectable comme fraude
+- (idea by coach) Attaque #4 'compte mutualisé': 10 potes/une équipe synchronisent leurs machines sur un seul compte — parade: liaison compte ↔ abonnement fournisseur, empreinte machine, plafond par plan
+- (insight by coach) Les quotas de plan plafonnent naturellement la ferme à tokens: le haut du classement devient 'qui sature son quota', ce qui est l'esprit même du maxxing — reste à décider si le farming est de la triche ou du jeu
+- (decision by user) La ferme à tokens (agents qui tournent à vide 24/7 sans humain) = de la triche, pas du jeu
+- (idea by coach) Score pondéré par l'humain: le score classé n'est pas les tokens bruts mais des 'tokens pilotés' — rendements décroissants pour une session qui tourne des heures sans nouveau message humain; les tokens bruts restent affichés sur le profil mais ne classent pas
+- (idea by user) Signal humain: les pauses pour relire et tester le code entre deux messages
+- (idea by coach) Empreinte de rythme humain à partir des seules métadonnées (horodatages, noms d'outils, jamais le contenu): temps de relecture entre réponse de l'agent et message suivant, lancements de tests, interruptions/rejets d'edits, cycles jour/nuit et jours off — un bot peut imiter un signal mais difficilement tous à la fois
+- (insight by coach) Anti-triche RGPD-compatible: tous les signaux de présence humaine se calculent sur des métadonnées agrégées en local, sans envoyer un seul mot de conversation
+- (technique) started What If Scenarios
+- (idea by user) Défi entre potes: inviter des amis pour débloquer son classement
+- (question by coach) Risque: un blocage dur (rien sans invitation) ressemble à du spam forcé et peut tuer la conversion — débloquer quoi exactement?
+- (idea by coach) Œuf du compagnon: ton compagnon reste un œuf jusqu'à ce qu'un ami rejoigne via ton lien; l'œuf éclot pour vous deux, avec une variante 'duo' unique; classement mondial visible tout de suite, la ligue entre potes se débloque à 2 amis
+- (insight by user) Avantage défendable face à un classement officiel d'un fournisseur: la communauté + les cosmétiques multi-outils
+- (insight by coach) Neutralité = fossé: aucun fournisseur n'affichera l'usage de ses concurrents; maxxer est la Suisse du dev IA, le seul profil qui agrège Claude+Codex+Cursor+Antigravity
+- (idea by coach) Badge/carte dynamique pour README GitHub et profil GitHub (façon github-readme-stats): rang, division, compagnon animé en SVG — chaque README devient une pub permanente et cliquable
+- (idea by user) Surfaces hors site: terminal via la TUI, et Discord
+- (idea by coach) Bot Discord: classement du serveur, /maxxer duel @pote, rôles auto selon la division (rôle Diamant coloré), annonce auto des promotions dans un salon
+- (idea by coach) Discord Rich Presence: 'Maxxing avec Opus — 💎 Diamant #312' visible par tous les amis Discord
+- (idea by coach) Intégration statusline de Claude Code (et équivalents): compagnon ASCII + rang + delta du jour affichés en permanence pendant qu'on code
+- (idea by user) Monétisation: cosmétiques premium pour le compagnon
+- (insight by coach) Règle de crédibilité: le prestige gagné (formes de division, récompenses de saison, badges top) ne doit JAMAIS être achetable, sinon le classement perd sa valeur — on vend du style, pas du rang
+- (idea by coach) Saisons sponsorisées par un outil IA ('Saison 4 présentée par X') avec cosmétique exclusif à gagner — remplace la bannière par une pub native intégrée au jeu
+- (idea by coach) maxxer for Teams/Schools: ligues privées payantes pour entreprises et écoles, dashboard d'adoption IA de l'équipe
+- (decision by user) Jamais achetable, uniquement gagné en jouant: les formes de division du compagnon et les récompenses de saison
+- (technique) batch 1 terminé (Cross-Pollination, Persona Journey, Chaos Engineering, What If Scenarios)
+- (technique) started convergence: regroupement par thèmes puis MoSCoW pour le périmètre du MVP
+- (insight by coach) 6 thèmes: (1) Classement & compétition, (2) Confiance & anti-triche, (3) Boucles virales & partage, (4) Compagnon & collection, (5) Surfaces hors site (README, Discord, terminal), (6) Monétisation
+- (idea by coach) MVP: divisions calculées par percentile (Bronze→Diamant) sans ligues ni saisons, pour avoir une carte Diamant partageable dès le jour 1
+- (idea by coach) MVP: connexion via GitHub (naturel pour des devs, sert aussi au badge README)
+- (idea by coach) MVP: lancer avec Claude Code + Codex seulement, ajouter Cursor/Antigravity ensuite
+- (decision by user) MVP validé (MUST): CLI Rust open source Claude Code+Codex avec inspect, chiffres seuls; login GitHub; anti-triche socle (comptage post-inscription, dédup IDs, plafonds physiques/quotas); classements mondial/pays/amis en tokens pilotés v0; divisions par percentile; carte de partage + compagnon statique par division + OG image; lien de défi avec rang estimé avant inscription
+- (decision by user) SHOULD: saisons/ligues ~50 + promo/relégation, animation d'évolution, classements Levier/Sobriété + archétypes, badge README, empreinte de rythme humain complète
+- (decision by user) COULD: bot/rôles Discord, Rich Presence, statusline, TUI, factions, Wrapped, daily drop/streak, œuf duo, achievements, Cursor/Antigravity
+- (decision by user) WON'T pour l'instant: marketplace, cosmétiques payants, saisons sponsorisées, Teams, vérification par échantillonnage côté fournisseur (recherche technique d'abord)
+- (insight by coach) Fil rouge: le score 'tokens pilotés' est à la fois l'anti-triche, ce qui rend le Plan Pro compétitif et ce qui alimente les classements Levier/Sobriété — une seule métrique résout trois tensions
+- (insight by coach) Le lien de défi + la carte Diamant + le badge README forment une seule boucle: frime → curiosité → rang révélé sans compte → réclamer sa place → nouvelle carte
+- (insight by coach) Le CLI open source + inspect (confiance) et l'anti-triche serveur-side sont la même décision: toute la vérité est calculée côté serveur, le client n'est qu'un capteur honnête et lisible
+- (insight by coach) Prochaine étape critique avant de coder: recherche technique sur les formats de stockage de Claude Code/Codex (champs usage, IDs, rétention, signatures) pour valider la faisabilité de l'anti-triche
+- (decision by user) Après recherche (2026-12-06): repositionnement validé — 'le jeu où tricher ne sert à rien'; vérification fournisseur abandonnée; ajout tableaux Ranked/Open, plafonds empiriques, machine-jour, recoupement used_percent Codex; document d'intention mis à jour

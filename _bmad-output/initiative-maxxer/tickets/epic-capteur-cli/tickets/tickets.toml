@@ -1,0 +1,69 @@
+# Brouillon de découpage de l'epic Capteur CLI, en attente d'accord. Ordre = ordre de construction.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Thomas voit ce que maxxer enverrait pour Claude Code"
+description = "Sur une machine avec Claude Code, maxxer inspect affiche le relevé v1 du jour : cumuls par modèle, rythme humain, empreintes et santé du parser, sans aucun texte. Pose le dépôt, le workspace Rust à trois crates et le schéma dans contracts/."
+verify = "Sur des fixtures synthétiques de deux versions de Claude Code, la sortie d'inspect valide contre le schéma v1, ses totaux égalent ceux des fixtures, et la CI prouve qu'aucun crate réseau n'est dans releve ni sources."
+covers = ["R1", "R3", "R4", "R10"]
+after = []
+hitl = true # le créateur compare inspect à ses vrais fichiers Claude Code
+risk = "high"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-15, AD-16, AD-17, AD-18, AD-19)", "architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/releve.v1.schema.json"]
+refine = true
+plan_checkpoint = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Codex compte aussi"
+description = "inspect ajoute un relevé Codex par jour, lu dans les sessions .jsonl et .jsonl.zst et archived_sessions, en deltas du cumul, sans double comptage des forks, avec les rate_limits."
+verify = "Sur des fixtures Codex (dont une compressée, une archivée et un fork), les totaux d'inspect égalent ceux attendus et le fork n'est compté qu'une fois."
+covers = ["R2"]
+after = [1]
+hitl = true # le créateur vérifie sur une vraie installation Codex
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-17, AD-18)"]
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Kevin se connecte et envoie ses relevés"
+description = "maxxer login enregistre la machine et range le jeton dans le trousseau ; maxxer sync chaîne les envois, les met en file et les envoie dans l'ordre, en reprenant après une coupure. Testé contre un faux serveur qui suit le contrat d'envoi."
+verify = "Contre le faux serveur : le corps reçu est identique octet pour octet à inspect, une coupure réseau puis une nouvelle synchro n'envoie rien en double, un 409 arrête la file, et sans login rien ne part."
+covers = ["R5", "R6"]
+after = [1]
+hitl = false
+risk = "high"
+unknown = "Sur un Linux sans trousseau, maxxer refuse-t-il de se connecter ou garde-t-il le jeton dans un fichier protégé avec un avertissement ?"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-14, AD-20, AD-21, AD-23)"]
+refine = true
+plan_checkpoint = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "La synchro tourne toute seule"
+description = "maxxer schedule install propose, sur consentement, une tâche horaire du système et un hook Claude Code de fin de session ; schedule remove les retire proprement."
+verify = "Sur Windows, macOS et Linux, après schedule install une synchro part dans l'heure sans action, deux déclenchements simultanés n'envoient qu'une fois, et schedule remove ne laisse aucune trace."
+covers = ["R7"]
+after = [3]
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-10, AD-20)"]
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Installer un maxxer signé et le garder à jour"
+description = "La CI construit et signe les binaires des trois systèmes et les publie sur GitHub Releases ; self-update refuse toute signature invalide. Le créateur crée la clé minisign et le dépôt public."
+verify = "Une release de test publie trois binaires signés avec leurs sommes ; self-update installe une version valide et refuse un binaire à la signature altérée."
+covers = ["R9"]
+after = [3]
+hitl = true
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-11, AD-22)"]
+refine = true

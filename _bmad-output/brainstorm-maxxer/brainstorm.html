@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maxxer — Saison 0 · Replay de la session de brainstorm</title>
+<style>
+:root{
+  --ink:#06050b; --ink2:#0d0b17; --panel:#12101f; --line:#2a2540;
+  --txt:#e9e6f5; --dim:#8a84a6; --mute:#5a5474;
+  --p1:#c6ff3d;      /* joueur : l'utilisateur */
+  --coach:#ff4fd8;   /* coach */
+  --cyan:#3df2ff; --bronze:#d08a4e; --diam:#7fe8ff; --gold:#ffd25a; --red:#ff4a5e;
+  --mono:ui-monospace,"Cascadia Code","Cascadia Mono","JetBrains Mono",Consolas,"SFMono-Regular",Menlo,monospace;
+  --disp:"Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;
+  --holo:conic-gradient(from var(--a,0deg),#ff4fd8,#7fe8ff,#c6ff3d,#ffd25a,#ff4fd8);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--ink);color:var(--txt);font-family:var(--mono);font-size:15px;line-height:1.55;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px);mix-blend-mode:overlay}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(1200px 600px at 85% -10%,rgba(255,79,216,.13),transparent 60%),
+             radial-gradient(900px 600px at -10% 30%,rgba(198,255,61,.08),transparent 60%),
+             radial-gradient(800px 500px at 50% 120%,rgba(61,242,255,.10),transparent 60%)}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+.u{color:var(--p1)} .c{color:var(--coach)} .dim{color:var(--dim)}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;padding:3px 8px;border:1px solid currentColor;border-radius:2px;white-space:nowrap}
+.tag.u{background:rgba(198,255,61,.08)} .tag.c{background:rgba(255,79,216,.08)}
+.disp{font-family:var(--disp);font-stretch:condensed;font-weight:900;text-transform:uppercase;letter-spacing:-.01em;line-height:.9}
+
+/* ---------- HUD top ---------- */
+.hud{position:sticky;top:0;z-index:40;background:rgba(6,5,11,.82);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.hud .wrap{display:flex;align-items:center;gap:18px;height:46px;font-size:12px}
+.logo{font-weight:800;letter-spacing:.08em}
+.logo b{color:var(--p1)}
+.hud nav{display:flex;gap:4px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
+.hud nav a{text-decoration:none;color:var(--dim);padding:4px 9px;border-radius:2px;white-space:nowrap}
+.hud nav a:hover{color:var(--ink);background:var(--p1)}
+.live{display:flex;align-items:center;gap:6px;color:var(--red)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 10px var(--red);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+
+/* ---------- HERO ---------- */
+.hero{padding:70px 0 40px;position:relative}
+.hero .kicker{color:var(--dim);font-size:12px;letter-spacing:.3em;text-transform:uppercase}
+.hero h1{font-size:clamp(64px,15vw,190px);margin:14px 0 6px;position:relative;
+  background:linear-gradient(100deg,#fff 0%,#fff 40%,var(--p1) 55%,var(--cyan) 70%,var(--coach) 90%);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.hero h1 span{display:block;font-size:.28em;letter-spacing:.2em;color:var(--txt);-webkit-text-fill-color:var(--txt);margin-top:10px}
+.hero .goal{max-width:720px;color:var(--txt);font-size:16px;border-left:3px solid var(--p1);padding-left:14px;margin:22px 0}
+.term{background:#030207;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:13px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.term .bar{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:#0b0914}
+.term .bar i{width:10px;height:10px;border-radius:50%;background:#2c2840}
+.term .bar i:nth-child(1){background:#ff5f57}.term .bar i:nth-child(2){background:#febc2e}.term .bar i:nth-child(3){background:#28c840}
+.term .bar span{margin-left:8px;color:var(--mute);font-size:11px}
+.term pre{padding:14px 16px;white-space:pre-wrap;word-break:break-word;font-family:var(--mono);color:#cfcae6}
+.term .k{color:var(--cyan)} .term .s{color:var(--p1)} .term .n{color:var(--gold)} .term .cm{color:var(--mute)}
+.caret{display:inline-block;width:8px;height:15px;background:var(--p1);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:28px;align-items:start;margin-top:26px}
+
+/* versus scoreboard */
+.versus{border:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--ink2));border-radius:6px;padding:18px;position:relative;overflow:hidden}
+.versus h3{font-size:11px;letter-spacing:.25em;color:var(--dim);text-transform:uppercase;margin-bottom:12px}
+.vs-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
+.vs-side{text-align:center}
+.vs-side .big{font-size:64px}
+.vs-side small{display:block;font-size:11px;letter-spacing:.2em;text-transform:uppercase}
+.vs-mid{font-size:28px;color:var(--mute)}
+.stat-lines{margin-top:14px;display:grid;gap:9px}
+.sl{display:grid;grid-template-columns:34px 1fr 34px;gap:8px;align-items:center;font-size:12px}
+.sl .lbl{grid-column:1/-1;text-align:center;color:var(--dim);font-size:10px;letter-spacing:.2em;text-transform:uppercase;margin-bottom:-4px}
+.sl .n1{text-align:right;color:var(--p1)} .sl .n2{color:var(--coach)}
+.sl .track{display:flex;height:8px;background:#1a1729;border-radius:1px;overflow:hidden}
+.sl .track b{display:block;height:100%;transition:width 1.2s cubic-bezier(.2,.8,.2,1)}
+.sl .track b:first-child{background:var(--p1)} .sl .track b:last-child{background:var(--coach);margin-left:auto}
+
+/* ---------- SECTIONS ---------- */
+section{padding:80px 0;position:relative}
+.sec-head{display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap;margin-bottom:34px;border-bottom:1px solid var(--line);padding-bottom:16px}
+.round{font-size:12px;letter-spacing:.3em;color:var(--dim);text-transform:uppercase}
+.sec-head h2{font-size:clamp(42px,7vw,84px)}
+.sec-head p{color:var(--dim);max-width:520px;margin-left:auto;font-size:13px}
+.idea-chip{display:inline-block;width:8px;height:8px;border-radius:1px;margin-right:6px;vertical-align:1px}
+
+/* insight banner */
+.insight{position:relative;margin:30px 0;padding:22px 24px 22px 74px;border-radius:6px;background:#0f0c1b;overflow:hidden;isolation:isolate}
+.insight::before{content:"";position:absolute;inset:0;padding:1.5px;border-radius:6px;background:var(--holo);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;z-index:-1;animation:spin 6s linear infinite}
+.insight::after{content:"!";position:absolute;left:20px;top:50%;transform:translateY(-50%);width:36px;height:36px;display:grid;place-items:center;
+  font-family:var(--disp);font-weight:900;font-size:24px;color:var(--ink);background:var(--holo);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.insight .who{font-size:10px;letter-spacing:.25em;text-transform:uppercase;margin-bottom:6px}
+.insight q{font-size:clamp(16px,2vw,20px);line-height:1.45;quotes:none;display:block;color:#fff}
+@property --a{syntax:"<angle>";inherits:true;initial-value:0deg}
+@keyframes spin{to{--a:360deg}}
+
+/* decision stamp */
+.decision{display:flex;gap:14px;align-items:flex-start;border:1px dashed var(--p1);border-radius:4px;padding:14px 16px;margin:18px 0;background:rgba(198,255,61,.04)}
+.decision .stamp{flex:none;font-family:var(--disp);font-weight:900;font-size:13px;letter-spacing:.12em;color:var(--ink);background:var(--p1);padding:4px 8px;transform:rotate(-3deg)}
+.decision p{font-size:14px}
+
+/* ---------- PRE-MATCH loadout ---------- */
+.loadout{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px}
+.slot{border:1px solid var(--line);background:var(--panel);padding:12px;border-radius:4px;font-size:13px;position:relative}
+.slot .ix{position:absolute;top:8px;right:10px;font-size:10px;color:var(--mute)}
+.slot strong{display:block;color:var(--p1);font-size:10px;letter-spacing:.2em;margin-bottom:6px}
+.quests{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:18px}
+.quest{border-left:3px solid var(--gold);background:linear-gradient(90deg,rgba(255,210,90,.08),transparent);padding:12px 14px;font-size:13px}
+.quest b{color:var(--gold);font-size:10px;letter-spacing:.2em;display:block;margin-bottom:4px}
+
+/* ---------- TIMELINE replay ---------- */
+.replay{border:1px solid var(--line);border-radius:6px;background:var(--ink2);padding:18px}
+.replay-top{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:12px}
+.replay-top button{font:inherit;font-size:11px;background:transparent;border:1px solid var(--line);color:var(--dim);padding:4px 10px;border-radius:2px;cursor:pointer;letter-spacing:.1em;text-transform:uppercase}
+.replay-top button.on{color:var(--ink);background:var(--txt);border-color:var(--txt)}
+.replay-top button[data-f=user].on{background:var(--p1);border-color:var(--p1)}
+.replay-top button[data-f=coach].on{background:var(--coach);border-color:var(--coach)}
+.phases{display:flex;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin-bottom:4px}
+.phases div{border-left:1px solid var(--line);padding-left:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.strip{display:flex;gap:2px;height:120px;align-items:flex-end}
+.ev{flex:1;min-width:3px;border-radius:1px 1px 0 0;cursor:pointer;transition:opacity .2s,transform .2s;transform-origin:bottom}
+.ev:hover,.ev.act{transform:scaleY(1.08);outline:1px solid #fff}
+.ev.off{opacity:.12}
+.ev-read{margin-top:14px;min-height:64px;border-top:1px solid var(--line);padding-top:12px;font-size:13px;display:flex;gap:12px;align-items:flex-start}
+.ev-read .meta{flex:none;width:150px;font-size:10px;letter-spacing:.15em;text-transform:uppercase}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:11px;color:var(--dim);margin-top:10px}
+
+/* ---------- ROUND 1 : stolen mechanics ---------- */
+.heist{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.loot{position:relative;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:18px 16px 16px;overflow:hidden}
+.loot .from{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
+.loot h4{font-family:var(--disp);font-stretch:condensed;font-weight:900;font-size:30px;text-transform:uppercase;line-height:1;margin:6px 0 10px}
+.loot p{font-size:13px;color:#cfcae6}
+.loot .stolen{position:absolute;top:14px;right:-30px;transform:rotate(35deg);background:var(--red);color:#fff;font-size:9px;letter-spacing:.2em;padding:3px 34px;font-weight:700}
+.loot .viz{height:70px;margin:-4px 0 10px;display:flex;align-items:flex-end;gap:4px}
+.wr{flex:1;border-radius:2px}
+.grid-emoji{font-size:18px;line-height:1.1;letter-spacing:2px}
+.ladder{display:flex;flex-direction:column;gap:3px;width:100%}
+.ladder div{height:12px;border-radius:1px;font-size:9px;line-height:12px;padding-left:5px;color:var(--ink);font-weight:700;letter-spacing:.1em}
+
+.split{display:grid;grid-template-columns:1fr auto 1fr;margin-top:28px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.split .side{padding:22px}
+.split .side.l{background:linear-gradient(120deg,rgba(255,79,216,.14),transparent)}
+.split .side.r{background:linear-gradient(240deg,rgba(61,242,255,.14),transparent);text-align:right}
+.split .vs{display:grid;place-items:center;font-family:var(--disp);font-weight:900;font-size:34px;padding:0 14px;background:var(--ink);color:var(--gold)}
+.split h5{font-family:var(--disp);font-weight:900;font-size:38px;text-transform:uppercase;font-stretch:condensed;line-height:1}
+.split p{font-size:13px;color:var(--dim);margin-top:6px}
+.arche{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+.arche div{border:1px solid var(--line);padding:14px;border-radius:4px;background:var(--panel);text-align:center}
+.arche b{display:block;font-family:var(--disp);font-size:24px;font-weight:900;text-transform:uppercase;font-stretch:condensed}
+.arche small{color:var(--dim);font-size:12px}
+.boards{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.boards span{border:1px solid var(--cyan);color:var(--cyan);font-size:11px;padding:4px 10px;border-radius:20px;letter-spacing:.05em}
+.factions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+.fac{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-weight:700;font-size:13px;background:var(--panel)}
+.fac em{font-style:normal;color:var(--mute);font-size:10px}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.mini-h{font-size:11px;letter-spacing:.25em;text-transform:uppercase;color:var(--dim);margin:34px 0 4px}
+.note{font-size:13px;color:#cfcae6;margin-top:10px}
+.note .tag{margin-right:6px}
+
+/* ---------- ROUND 2 : personas holo cards ---------- */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;perspective:1200px}
+.holo{position:relative;border-radius:14px;padding:16px;background:linear-gradient(160deg,#1a1530,#0b0915);
+  transform-style:preserve-3d;transition:transform .15s ease-out;min-height:470px;display:flex;flex-direction:column;isolation:isolate;
+  --mx:50%;--my:50%;--rx:0deg;--ry:0deg;transform:rotateX(var(--rx)) rotateY(var(--ry))}
+.holo::before{content:"";position:absolute;inset:0;border-radius:14px;padding:2px;background:var(--holo);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:spin 8s linear infinite;z-index:1}
+.holo::after{content:"";position:absolute;inset:0;border-radius:14px;pointer-events:none;mix-blend-mode:color-dodge;opacity:.35;z-index:2;
+  background:radial-gradient(circle at var(--mx) var(--my),rgba(255,255,255,.55),transparent 40%),
+             repeating-linear-gradient(115deg,rgba(255,79,216,.18) 0 8px,rgba(127,232,255,.18) 8px 16px,rgba(198,255,61,.14) 16px 24px)}
+.holo .top{display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
+.holo .name{font-family:var(--disp);font-weight:900;font-size:44px;text-transform:uppercase;font-stretch:condensed;line-height:1;margin-top:6px}
+.holo .role{font-size:12px;color:var(--dim)}
+.holo .art{height:150px;margin:12px 0;border-radius:8px;display:grid;place-items:center;overflow:hidden;position:relative}
+.holo .moves{display:flex;flex-direction:column;gap:8px;font-size:12px;flex:1}
+.holo .move{border-top:1px solid rgba(255,255,255,.08);padding-top:8px}
+.holo .move .tag{font-size:9px;padding:1px 5px;margin-bottom:4px}
+.holo .quote{margin-top:10px;font-size:13px;font-style:italic;color:#fff;background:rgba(0,0,0,.35);padding:8px 10px;border-radius:6px}
+.loop{margin-top:40px;display:grid;grid-template-columns:340px 1fr;gap:30px;align-items:center}
+.loop svg{width:100%;height:auto}
+
+/* ---------- ROUND 3 : boss fight ---------- */
+.arena{display:grid;grid-template-columns:1fr 330px;gap:24px}
+.log{border:1px solid var(--line);border-radius:6px;background:#030207;font-size:13px}
+.log .bar{padding:8px 12px;border-bottom:1px solid var(--line);font-size:11px;color:var(--mute);letter-spacing:.15em;display:flex;justify-content:space-between}
+.turn{padding:16px 16px 14px;border-bottom:1px solid #16131f;display:grid;grid-template-columns:96px 1fr;gap:12px}
+.turn:last-child{border-bottom:0}
+.turn .lab{font-family:var(--disp);font-weight:900;font-size:20px;text-transform:uppercase;line-height:1}
+.atk .lab{color:var(--red)} .def .lab{color:var(--cyan)} .ruling .lab{color:var(--p1)}
+.turn .lab small{display:block;font-family:var(--mono);font-size:10px;font-weight:400;letter-spacing:.15em;color:var(--mute);margin-top:4px}
+.turn p{color:#d6d1ec}
+.turn .by{float:right;margin-left:8px}
+.hp{height:6px;background:#1a1729;border-radius:1px;margin-top:8px;overflow:hidden}
+.hp b{display:block;height:100%;background:linear-gradient(90deg,var(--red),#ff9a5e)}
+.shield{position:sticky;top:70px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:16px}
+.shield h4{font-size:11px;letter-spacing:.25em;text-transform:uppercase;color:var(--dim);margin-bottom:12px}
+.layer{position:relative;padding:10px 12px;margin-bottom:6px;border-radius:4px;font-size:12px;border:1px solid rgba(61,242,255,.35);background:linear-gradient(90deg,rgba(61,242,255,.10),transparent)}
+.layer b{display:block;color:var(--cyan);font-size:10px;letter-spacing:.2em;text-transform:uppercase}
+.layer.wont{border-style:dashed;opacity:.55;border-color:var(--mute);background:none}
+.layer.wont b{color:var(--mute)}
+.layer.core{border-color:var(--p1);background:linear-gradient(90deg,rgba(198,255,61,.14),transparent)}
+.layer.core b{color:var(--p1)}
+.signals{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.signals span{font-size:11px;border:1px solid var(--line);padding:3px 8px;border-radius:2px;color:#cfcae6}
+
+/* ---------- ROUND 4 : what if ---------- */
+.forks{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.fork{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+.fork .q{padding:16px;font-family:var(--disp);font-weight:900;font-size:26px;text-transform:uppercase;font-stretch:condensed;line-height:1.05;background:linear-gradient(90deg,rgba(255,210,90,.12),transparent);border-bottom:1px solid var(--line)}
+.fork .q span{color:var(--gold)}
+.fork ul{list-style:none;padding:8px 16px 16px}
+.fork li{padding:10px 0 10px 20px;border-bottom:1px dashed #221e33;font-size:13px;position:relative}
+.fork li:last-child{border-bottom:0}
+.fork li::before{content:"└▸";position:absolute;left:0;color:var(--mute)}
+.fork li .tag{font-size:9px;padding:1px 5px;margin-right:6px}
+.fork li.dead{color:var(--mute);text-decoration:line-through;text-decoration-color:rgba(255,74,94,.6)}
+.surfaces{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+.surf{border:1px solid var(--line);border-radius:4px;padding:10px;background:#07060d;font-size:11px;min-height:96px}
+.surf b{display:block;font-size:10px;letter-spacing:.2em;color:var(--cyan);margin-bottom:6px;text-transform:uppercase}
+.surf code{display:block;color:var(--p1);font-family:var(--mono);font-size:11px;white-space:pre-wrap}
+
+/* ---------- CONVERGENCE / tier list ---------- */
+.climax{background:radial-gradient(900px 500px at 50% 0,rgba(255,79,216,.12),transparent 70%)}
+.themes{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:40px}
+.theme{aspect-ratio:1/1.1;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--panel);display:grid;place-items:center;text-align:center;padding:18px;font-size:12px;font-weight:700;position:relative}
+.theme i{display:block;font-style:normal;font-family:var(--disp);font-size:30px;font-weight:900}
+.tiers{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.tier{display:grid;grid-template-columns:150px 1fr;border-bottom:1px solid var(--line);min-height:96px}
+.tier:last-child{border-bottom:0}
+.tier .badge{display:flex;flex-direction:column;justify-content:center;align-items:center;font-family:var(--disp);font-weight:900;text-transform:uppercase;color:var(--ink);text-align:center;padding:10px}
+.tier .badge big{font-size:56px;line-height:.9}
+.tier .badge small{font-family:var(--mono);font-size:10px;letter-spacing:.2em;font-weight:700}
+.tier.s .badge{background:var(--holo);animation:spin 5s linear infinite}
+.tier.a .badge{background:linear-gradient(160deg,#bff6ff,#3fc6e6)}
+.tier.b .badge{background:linear-gradient(160deg,#e6c08f,#a8642e)}
+.tier.f .badge{background:#2a2540;color:var(--mute)}
+.tier .items{display:flex;flex-wrap:wrap;gap:8px;padding:14px;align-content:center;background:var(--ink2)}
+.it{font-size:12px;padding:7px 10px;border-radius:3px;background:#17142a;border:1px solid #2c2645;transition:transform .15s}
+.it:hover{transform:translateY(-2px)}
+.tier.s .it{background:#1d1733;border-color:rgba(255,79,216,.45);color:#fff;font-size:13px}
+.tier.f .it{color:var(--mute);text-decoration:line-through;text-decoration-color:rgba(255,74,94,.5)}
+.threads{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:40px}
+.thread{border-radius:8px;padding:20px;background:linear-gradient(180deg,#160f24,#0a0812);border:1px solid rgba(255,79,216,.35);position:relative}
+.thread .n{font-family:var(--disp);font-size:60px;font-weight:900;line-height:.8;background:var(--holo);-webkit-background-clip:text;background-clip:text;color:transparent;animation:spin 6s linear infinite}
+.thread p{margin-top:10px;font-size:14px;color:#fff}
+.thread .kw{color:var(--p1)}
+.next{margin-top:50px;border:2px solid var(--gold);border-radius:6px;padding:26px;display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;background:repeating-linear-gradient(-45deg,rgba(255,210,90,.05) 0 12px,transparent 12px 24px)}
+.next .disp{font-size:44px;color:var(--gold)}
+footer{padding:50px 0 70px;color:var(--mute);font-size:12px;text-align:center}
+footer .gg{font-family:var(--disp);font-weight:900;font-size:clamp(60px,12vw,140px);color:transparent;-webkit-text-stroke:1px #3a3456;line-height:1}
+
+.reveal{opacity:0;transform:translateY(24px);transition:opacity .7s,transform .7s}
+.reveal.in{opacity:1;transform:none}
+
+@media (max-width:980px){
+  .hero-grid,.arena,.loop,.two-col{grid-template-columns:1fr}
+  .cards{grid-template-columns:1fr;max-width:440px;margin:0 auto}
+  .themes{grid-template-columns:repeat(3,1fr)}
+  .threads{grid-template-columns:1fr}
+  .surfaces{grid-template-columns:repeat(2,1fr)}
+  .shield{position:static}
+}
+@media (max-width:680px){
+  body{font-size:14px}
+  .forks{grid-template-columns:1fr}
+  .split{grid-template-columns:1fr}
+  .split .side.r{text-align:left}
+  .split .vs{padding:8px}
+  .arche{grid-template-columns:1fr}
+  .tier{grid-template-columns:86px 1fr}
+  .tier .badge big{font-size:36px}
+  .turn{grid-template-columns:1fr}
+  .next{grid-template-columns:1fr}
+  .ev-read{flex-direction:column}
+  .hud .logo{display:none}
+  .insight{padding-left:22px;padding-top:62px}
+  .insight::after{top:16px;transform:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .reveal{opacity:1;transform:none}
+}
+</style>
+</head>
+<body>
+
+<div class="hud">
+  <div class="wrap">
+    <div class="logo">MAXX<b>ER</b> // S0</div>
+    <div class="live"><i></i> REPLAY</div>
+    <nav>
+      <a href="#prematch">Pré-match</a>
+      <a href="#replay">Replay</a>
+      <a href="#r1">R1 Vol</a>
+      <a href="#r2">R2 Persos</a>
+      <a href="#r3">R3 Boss</a>
+      <a href="#r4">R4 Et si</a>
+      <a href="#final">Finale</a>
+    </nav>
+  </div>
+</div>
+
+<!-- ================= HERO ================= -->
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">Session de brainstorm · mode partner · 03.12.2026 — 17:42</div>
+    <h1 class="disp">maxxer<span>Saison 0 · Replay officiel</span></h1>
+    <p class="goal">Objectif de la partie : rendre le projet <b class="u">ultra viral sur X</b> par le bouche-à-oreille pour construire le personal brand. Monétisation secondaire via pubs directes IA.</p>
+
+    <div class="hero-grid">
+      <div class="term">
+        <div class="bar"><i></i><i></i><i></i><span>~/maxxer — maxxer inspect</span></div>
+<pre><span class="cm"># le client n'est qu'un capteur honnête et lisible</span>
+<span class="s">$</span> maxxer inspect --session brainstorm
+{
+  <span class="k">"topic"</span>: <span class="s">"leaderboard compétitif d'usage des outils IA"</span>,
+  <span class="k">"stack"</span>: [<span class="s">"CLI/TUI Rust"</span>, <span class="s">"site Next.js"</span>],
+  <span class="k">"techniques"</span>: [<span class="s">"Cross-Pollination"</span>, <span class="s">"Persona Journey"</span>,
+                 <span class="s">"Chaos Engineering"</span>, <span class="s">"What If Scenarios"</span>],
+  <span class="k">"idees"</span>: <span class="n" id="t-ideas">0</span>, <span class="k">"insights"</span>: <span class="n" id="t-ins">0</span>, <span class="k">"decisions"</span>: <span class="n" id="t-dec">0</span>,
+  <span class="k">"contenu_des_conversations"</span>: <span class="n">null</span>,  <span class="cm">// jamais</span>
+  <span class="k">"status"</span>: <span class="s">"complete"</span>
+}
+<span class="s">$</span> <span class="caret"></span></pre>
+      </div>
+
+      <div class="versus">
+        <h3>Tableau des scores · qui a apporté quoi</h3>
+        <div class="vs-row">
+          <div class="vs-side u"><div class="big disp" id="sc-u">0</div><small>P1 · toi</small></div>
+          <div class="vs-mid disp">VS</div>
+          <div class="vs-side c"><div class="big disp" id="sc-c">0</div><small>Coach</small></div>
+        </div>
+        <div class="stat-lines" id="statlines"></div>
+        <p class="dim" style="font-size:11px;margin-top:14px">Entrées signées du journal. Le coach propose, P1 tranche : <b class="u">toutes les décisions</b> sont de P1.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ================= PRE-MATCH ================= -->
+<section id="prematch">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Phase 00 · Loadout</div><h2 class="disp">Pré-match</h2></div>
+      <p>Ce que P1 a apporté sur la table avant le premier round : l'inventaire de départ et trois quêtes encore ouvertes.</p>
+    </div>
+    <div class="loadout reveal" id="loadout"></div>
+    <div class="quests reveal">
+      <div class="quest"><b>QUÊTE OUVERTE · ANTI-TRICHE</b>Les fichiers locaux sont modifiables : stats serveur des fournisseurs (OpenAI), signatures des thinking blocks Anthropic, cohérence avec le plan d'abonnement ?</div>
+      <div class="quest"><b>QUÊTE OUVERTE · RGPD</b>Ne jamais envoyer les conversations. Comment valider sans elles ?</div>
+      <div class="quest"><b>QUÊTE OUVERTE · DESKTOP</b>Version desktop : simple script à lancer ou app ?</div>
+    </div>
+    <p class="note" style="margin-top:18px"><span class="tag dim">direction</span>Batch choisi par le coach : Cross-Pollination, Persona Journey, Chaos Engineering (anti-triche), What If Scenarios. Session loose, en français.</p>
+  </div>
+</section>
+
+<!-- ================= REPLAY TIMELINE ================= -->
+<section id="replay" style="padding-top:20px">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Kill-feed · chaque barre = une entrée du journal</div><h2 class="disp">Replay</h2></div>
+      <p>Survole ou touche une barre pour relire l'entrée. Hauteur = poids (décision &gt; insight &gt; idée &gt; question).</p>
+    </div>
+    <div class="replay reveal">
+      <div class="replay-top">
+        <span class="dim">FILTRE</span>
+        <button data-f="all" class="on">Tout</button>
+        <button data-f="user">P1</button>
+        <button data-f="coach">Coach</button>
+        <button data-f="insight">Insights</button>
+        <button data-f="decision">Décisions</button>
+      </div>
+      <div class="phases" id="phases"></div>
+      <div class="strip" id="strip"></div>
+      <div class="ev-read" id="evread"><div class="meta dim">—</div><div class="dim">Sélectionne une entrée.</div></div>
+      <div class="legend">
+        <span><i class="idea-chip" style="background:var(--p1)"></i>P1</span>
+        <span><i class="idea-chip" style="background:var(--coach)"></i>Coach</span>
+        <span><i class="idea-chip" style="background:var(--holo)"></i>Insight</span>
+        <span><i class="idea-chip" style="background:var(--gold)"></i>Question</span>
+        <span><i class="idea-chip" style="background:#fff"></i>Décision</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ROUND 1 ================= -->
+<section id="r1">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Round 01 · Cross-Pollination</div><h2 class="disp">Le Casse</h2></div>
+      <p>Quatre jeux et apps braqués pour leurs meilleures mécaniques. Puis P1 a remis l'église au milieu du village.</p>
+    </div>
+
+    <div class="heist">
+      <div class="loot reveal">
+        <div class="stolen">VOLÉ</div>
+        <div class="from">à Spotify Wrapped</div>
+        <h4>AI Wrapped</h4>
+        <div class="viz">
+          <div class="wr" style="height:40%;background:linear-gradient(#ff4fd8,#7a2bff)"></div>
+          <div class="wr" style="height:75%;background:linear-gradient(#c6ff3d,#2bbf7a)"></div>
+          <div class="wr" style="height:55%;background:linear-gradient(#ffd25a,#ff7a3d)"></div>
+          <div class="wr" style="height:100%;background:linear-gradient(#3df2ff,#3d6bff)"></div>
+        </div>
+        <p>Mensuel, slides verticales partageables : tokens, modèle favori, heure de pointe, top % national.</p>
+        <p class="note"><span class="tag c">coach</span></p>
+      </div>
+      <div class="loot reveal">
+        <div class="stolen">VOLÉ</div>
+        <div class="from">à Wordle + Duolingo</div>
+        <h4>Daily Drop</h4>
+        <div class="viz" style="align-items:center"><div class="grid-emoji">🟩🟩🟩🟨⬛<br>🟩🟩🔥🔥🔥</div></div>
+        <p>Chaque jour une carte/stat à partager en emoji-grid copiable (🟩 tokens, 🔥 streak) + streak que le compagnon protège.</p>
+        <p class="note"><span class="tag c">coach</span></p>
+      </div>
+      <div class="loot reveal">
+        <div class="stolen">VOLÉ</div>
+        <div class="from">à League of Legends</div>
+        <h4>Saisons classées</h4>
+        <div class="viz"><div class="ladder">
+          <div style="background:var(--holo);width:30%">MAXXER · TOP 100</div>
+          <div style="background:var(--diam);width:55%">DIAMANT</div>
+          <div style="background:#5a5474;width:75%;color:#cfcae6">…</div>
+          <div style="background:var(--bronze);width:100%">BRONZE</div>
+        </div></div>
+        <p>Reset tous les ~2 mois, divisions Bronze→Maxxer, ligues de ~50 pour toujours avoir un rival atteignable, promo/relégation, récompense exclusive.</p>
+        <p class="note"><span class="tag c">coach</span></p>
+      </div>
+      <div class="loot reveal">
+        <div class="stolen">VOLÉ</div>
+        <div class="from">à Pokémon Go / Splatfest</div>
+        <h4>Guerre de factions</h4>
+        <div class="viz">
+          <svg viewBox="0 0 200 70" width="100%" height="70" aria-hidden="true">
+            <rect x="0" y="22" width="200" height="26" rx="2" fill="#1a1729"/>
+            <rect x="0" y="22" width="112" height="26" rx="2" fill="#ff4fd8"/>
+            <rect x="112" y="22" width="88" height="26" rx="2" fill="#3df2ff"/>
+            <text x="6" y="40" font-size="11" font-family="monospace" fill="#06050b" font-weight="700">CAMP A</text>
+            <text x="194" y="40" font-size="11" font-family="monospace" fill="#06050b" font-weight="700" text-anchor="end">CAMP B</text>
+            <path d="M112 14 l-5 -8 h10 z" fill="#ffd25a"/>
+          </svg>
+        </div>
+        <p>Chaque joueur choisit un camp, score collectif cumulé, le camp gagnant reçoit un cosmétique exclusif pour son compagnon.</p>
+        <p class="note"><span class="tag c">coach</span></p>
+      </div>
+    </div>
+
+    <div class="insight reveal">
+      <div class="who u">Insight · P1</div>
+      <q>Un rendez-vous mensuel/annuel ne suffit pas : il faut une boucle quotidienne pour que les gens reviennent souvent.</q>
+    </div>
+
+    <div class="decision reveal"><span class="stamp">VERDICT P1</span><p>Daily drop / streak / consultation pendant qu'on code = mécaniques <b>secondaires</b>, pas le cœur du produit.</p></div>
+    <div class="decision reveal" style="border-width:2px"><span class="stamp">VERDICT P1</span><p style="font-size:17px"><b class="u">Le classement est LE cœur du produit.</b> Compagnon, collection, streak, drops = secondaires.</p></div>
+
+    <div class="mini-h">Classements en parallèle <span class="tag c" style="margin-left:6px">coach</span></div>
+    <div class="boards reveal">
+      <span>mondial</span><span>pays / ville</span><span>école / entreprise</span><span>entre amis</span><span>par outil : Claude · Codex · Cursor</span><span>par modèle</span>
+    </div>
+
+    <div class="mini-h">Le schisme de l'efficacité</div>
+    <p class="note reveal"><span class="tag u">P1</span>Classement efficacité : ratio tokens par message. <span class="tag c" style="margin-left:8px">coach</span>Haut = efficace ou bas = efficace ? Et un ratio peut se truquer (1 seul message énorme).</p>
+    <div class="split reveal">
+      <div class="side l"><div class="tag u">décision P1</div><h5 style="margin-top:10px">Levier</h5><p>Max de travail IA par message.</p></div>
+      <div class="vs">VS</div>
+      <div class="side r"><div class="tag u">décision P1</div><h5 style="margin-top:10px">Sobriété</h5><p>Le résultat avec le moins de tokens.</p></div>
+    </div>
+    <div class="arche reveal">
+      <div><b style="color:var(--coach)">Sniper</b><small>peu de messages, énormes résultats</small></div>
+      <div><b style="color:var(--gold)">Bulldozer</b><small>volume brut</small></div>
+      <div><b style="color:var(--cyan)">Chirurgien</b><small>précision</small></div>
+    </div>
+    <p class="note"><span class="tag c">coach</span>Styles de maxxer : chaque archétype a son classement et son badge partageable.</p>
+
+    <div class="mini-h">Factions</div>
+    <div class="two-col reveal">
+      <div>
+        <p class="note"><span class="tag u">P1 · déclarées</span>Issues des guerres de devs.</p>
+        <div class="factions">
+          <div class="fac">Vim <em>vs</em> Emacs</div>
+          <div class="fac">Tabs <em>vs</em> Spaces</div>
+          <div class="fac">Mac <em>vs</em> Linux</div>
+        </div>
+      </div>
+      <div>
+        <p class="note"><span class="tag c">coach · détectées</span>Auto par le CLI, infalsifiables, servent de score collectif.</p>
+        <div class="factions">
+          <div class="fac">OS <em>auto</em></div>
+          <div class="fac">Outil IA <em>auto</em></div>
+          <div class="fac">EU <em>vs</em> US</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ROUND 2 ================= -->
+<section id="r2">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Round 02 · Persona Journey</div><h2 class="disp">Sélection des persos</h2></div>
+      <p>Trois joueurs, trois cartes holographiques. Bouge la souris dessus.</p>
+    </div>
+
+    <div class="cards">
+      <!-- KEVIN -->
+      <article class="holo reveal">
+        <div class="top"><span>Carte #001</span><span style="color:var(--diam)">◆ Diamant #312</span></div>
+        <div class="name">Kevin</div>
+        <div class="role">Le frimeur · il monte de division</div>
+        <div class="art" style="background:radial-gradient(circle at 50% 60%,rgba(127,232,255,.35),transparent 65%),#0a1424">
+          <svg viewBox="0 0 160 140" width="150" aria-label="Compagnon forme Diamant">
+            <g fill="none" stroke="#7fe8ff" stroke-width="1" opacity=".5"><path d="M80 6 L80 20 M24 40 L36 46 M136 40 L124 46 M80 134 L80 120"/></g>
+            <path d="M80 18 L120 50 L80 120 L40 50 Z" fill="#7fe8ff" opacity=".18"/>
+            <path d="M80 18 L120 50 L80 120 L40 50 Z M40 50 H120 M80 18 L64 50 L80 120 L96 50 Z" fill="none" stroke="#bff6ff" stroke-width="2"/>
+            <circle cx="70" cy="66" r="4" fill="#fff"/><circle cx="90" cy="66" r="4" fill="#fff"/>
+            <path d="M72 80 q8 7 16 0" stroke="#fff" stroke-width="2" fill="none"/>
+          </svg>
+        </div>
+        <div class="moves">
+          <div class="move"><span class="tag u">P1</span><br>Montée de division = carte stylée où le compagnon évolue visuellement (forme Diamant).</div>
+          <div class="move"><span class="tag c">coach</span><br>Évolution liée à la division façon Pokémon, animation à la promotion, trading card holographique, OG image + CTA « bats-moi ».</div>
+        </div>
+        <div class="quote">Stats en gros + rang de Kevin comparé à celui qui regarde. <span class="u">— P1</span></div>
+      </article>
+
+      <!-- SARAH -->
+      <article class="holo reveal">
+        <div class="top"><span>Carte #002</span><span style="color:var(--p1)">? Non classée</span></div>
+        <div class="name">Sarah</div>
+        <div class="role">La challengée · elle tombe sur le lien</div>
+        <div class="art" style="background:#030207;align-items:start;justify-items:start;padding:12px;font-size:11px;color:#cfcae6;text-align:left">
+<pre style="font-family:var(--mono);white-space:pre-wrap">Kevin est Diamant #312
+lance 1 commande pour voir
+si tu le bats
+<span style="color:var(--p1)">$</span> maxxer
+<span style="color:var(--p1)">▸ tu bats Kevin de 12%</span>
+<span style="color:var(--gold)">[ réclamer ma place ]</span></pre>
+        </div>
+        <div class="moves">
+          <div class="move"><span class="tag c">coach</span><br>Lien de défi personnalisé : le CLI calcule le rang estimé de Sarah en local, sans compte, puis propose de créer le compte pour réclamer la place et notifier Kevin.</div>
+        </div>
+        <div class="quote">« L'inscription devient <b>réclamer</b> plutôt qu'<b>essayer</b>. » <span class="c">— coach</span></div>
+      </article>
+
+      <!-- THOMAS -->
+      <article class="holo reveal">
+        <div class="top"><span>Carte #003</span><span style="color:var(--gold)">⚠ Méfiant</span></div>
+        <div class="name">Thomas</div>
+        <div class="role">Le méfiant · il veut savoir ce qui part</div>
+        <div class="art" style="background:#030207;align-items:start;justify-items:start;padding:12px;font-size:11px;color:#cfcae6;text-align:left">
+<pre style="font-family:var(--mono);white-space:pre-wrap"><span style="color:var(--p1)">$</span> maxxer --dry-run
+{ <span style="color:var(--cyan)">"tokens"</span>: …,
+  <span style="color:var(--cyan)">"messages"</span>: …,
+  <span style="color:var(--cyan)">"contenu"</span>: <span style="color:var(--gold)">jamais</span> }
+<span style="color:var(--mute)">schéma publié · build signé</span></pre>
+        </div>
+        <div class="moves">
+          <div class="move"><span class="tag u">P1</span><br>CLI open source + n'envoyer que des chiffres agrégés, jamais de contenu.</div>
+          <div class="move"><span class="tag c">coach</span><br><code>maxxer --dry-run</code> / <code>maxxer inspect</code> : le JSON exact avant tout envoi ; schéma du payload publié ; builds reproductibles signés.</div>
+        </div>
+        <div class="quote">Rassuré… mais il a aussi donné la recette au tricheur. <span class="c">→ Round 03</span></div>
+      </article>
+    </div>
+
+    <div class="insight reveal">
+      <div class="who c">Insight · coach</div>
+      <q>Révéler la valeur (son propre rang) AVANT l'inscription réduit la friction : l'inscription devient « réclamer » plutôt qu'« essayer ».</q>
+    </div>
+    <div class="insight reveal">
+      <div class="who c">Insight · coach · tension clé</div>
+      <q>Open source + chiffres seuls = rassurant pour Thomas MAIS donne au tricheur la recette exacte du payload à forger — l'anti-triche ne peut pas reposer sur le secret du client.</q>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ROUND 3 ================= -->
+<section id="r3">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Round 03 · Chaos Engineering</div><h2 class="disp">Boss : le Tricheur</h2></div>
+      <p>Quatre attaques, des couches de défense empilées, et une question de fond : le farming, c'est de la triche ou du jeu ?</p>
+    </div>
+
+    <div class="arena">
+      <div class="log reveal">
+        <div class="bar"><span>COMBAT.LOG</span><span>anti-triche // live</span></div>
+
+        <div class="turn atk"><div class="lab">Attaque #1<small>éditeur de fichier</small></div>
+          <div><span class="tag u by">P1</span><p>Modifier le fichier de stats local pour gonfler les tokens.</p><div class="hp"><b style="width:100%"></b></div></div></div>
+        <div class="turn def"><div class="lab">Parade<small>physique</small></div>
+          <div><span class="tag c by">coach</span><p>Plafonds de plausibilité : débit max de tokens/s par session et par modèle, sessions parallèles réalistes, cohérence tokens/messages/durée, quotas réels du plan (Pro/Max) sur fenêtres de 5h/semaine.</p></div></div>
+        <div class="turn def"><div class="lab">Parade<small>temps réel</small></div>
+          <div><span class="tag c by">coach</span><p>Ne compter que l'usage post-inscription, synchro fréquente par petits deltas horodatés. L'historique n'est qu'un « score d'import » non classé : forger devient un travail quotidien au lieu d'une édition unique.</p></div></div>
+        <div class="turn def"><div class="lab">Parade<small>chaîne</small></div>
+          <div><span class="tag c by">coach</span><p>Chaque delta inclut le hash du précédent et les IDs <code>msg_</code>/<code>req_</code>, dédupliqués côté serveur : impossible de réécrire le passé ou de rejouer les mêmes messages.</p></div></div>
+
+        <div class="turn atk"><div class="lab">Attaque #2<small>faux réaliste</small></div>
+          <div><span class="tag c by">coach</span><p>Script qui forge des deltas juste sous les plafonds, avec de faux IDs au bon format.</p><div class="hp"><b style="width:70%"></b></div></div></div>
+        <div class="turn def"><div class="lab">Parade<small>échantillonnage</small></div>
+          <div><span class="tag c by">coach</span><p>Vérification par échantillonnage : preuve côté fournisseur sur un % aléatoire des IDs.</p></div></div>
+
+        <div class="turn atk"><div class="lab">Attaque #3<small>ferme à tokens</small></div>
+          <div><span class="tag c by">coach</span><p>Bot qui fait tourner des agents Claude Code/Codex 24/7 sur des tâches bidon — usage 100% réel donc indétectable comme fraude.</p><div class="hp"><b style="width:90%"></b></div></div></div>
+
+        <div class="turn atk"><div class="lab">Attaque #4<small>compte mutualisé</small></div>
+          <div><span class="tag c by">coach</span><p>10 potes / une équipe synchronisent leurs machines sur un seul compte.</p><div class="hp"><b style="width:55%"></b></div></div></div>
+        <div class="turn def"><div class="lab">Parade<small>identité</small></div>
+          <div><span class="tag c by">coach</span><p>Liaison compte ↔ abonnement fournisseur, empreinte machine, plafond par plan.</p></div></div>
+
+        <div class="turn ruling"><div class="lab">Arbitrage<small>P1 tranche</small></div>
+          <div><span class="tag u by">P1</span><p><b>La ferme à tokens (agents qui tournent à vide 24/7 sans humain) = de la triche, pas du jeu.</b></p></div></div>
+        <div class="turn def"><div class="lab">Coup final<small>tokens pilotés</small></div>
+          <div><span class="tag c by">coach</span><p>Score pondéré par l'humain : rendements décroissants pour une session qui tourne des heures sans nouveau message humain. Les tokens bruts restent sur le profil mais ne classent pas.</p><div class="hp"><b style="width:8%"></b></div></div></div>
+      </div>
+
+      <aside class="shield reveal">
+        <h4>Pile de défense</h4>
+        <div class="layer"><b>01 · Physique</b>plafonds de plausibilité &amp; quotas</div>
+        <div class="layer"><b>02 · Temps réel</b>deltas post-inscription</div>
+        <div class="layer"><b>03 · Chaîne</b>hash + dédup msg_/req_</div>
+        <div class="layer"><b>04 · Identité</b>abonnement, empreinte machine</div>
+        <div class="layer core"><b>05 · Tokens pilotés</b>présence humaine</div>
+        <div class="layer wont"><b>?? · Échantillonnage fournisseur</b>WON'T pour l'instant — recherche technique d'abord</div>
+        <h4 style="margin-top:18px">Empreinte de rythme humain</h4>
+        <p style="font-size:12px;color:#cfcae6"><span class="tag u">P1</span> le signal : les pauses pour relire et tester entre deux messages. <span class="tag c">coach</span> l'empreinte, sur métadonnées seules :</p>
+        <div class="signals">
+          <span>temps de relecture</span><span>lancements de tests</span><span>interruptions</span><span>rejets d'edits</span><span>cycles jour/nuit</span><span>jours off</span>
+        </div>
+        <p style="font-size:11px;color:var(--dim);margin-top:10px">Un bot peut imiter un signal, difficilement tous à la fois.</p>
+      </aside>
+    </div>
+
+    <div class="insight reveal">
+      <div class="who c">Insight · coach</div>
+      <q>Les quotas de plan plafonnent naturellement la ferme à tokens : le haut du classement devient « qui sature son quota », ce qui est l'esprit même du maxxing.</q>
+    </div>
+    <div class="insight reveal">
+      <div class="who c">Insight · coach · quête RGPD résolue</div>
+      <q>Anti-triche RGPD-compatible : tous les signaux de présence humaine se calculent sur des métadonnées agrégées en local, sans envoyer un seul mot de conversation.</q>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ROUND 4 ================= -->
+<section id="r4">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Round 04 · What If Scenarios</div><h2 class="disp">Et si…</h2></div>
+      <p>Quatre embranchements explorés. Certaines branches survivent, d'autres sont coupées au montage.</p>
+    </div>
+
+    <div class="forks">
+      <div class="fork reveal">
+        <div class="q"><span>Et si</span> il fallait inviter des potes pour débloquer son classement ?</div>
+        <ul>
+          <li><span class="tag u">P1</span>Défi entre potes : inviter des amis pour débloquer son classement.</li>
+          <li><span class="tag c">coach</span>Risque : un blocage dur ressemble à du spam forcé et peut tuer la conversion — débloquer quoi exactement ?</li>
+          <li><span class="tag c">coach</span><b>Œuf du compagnon</b> : il reste un œuf jusqu'à ce qu'un ami rejoigne via ton lien ; l'œuf éclot pour vous deux, variante « duo » unique. Mondial visible tout de suite, ligue entre potes à 2 amis.</li>
+        </ul>
+      </div>
+      <div class="fork reveal">
+        <div class="q"><span>Et si</span> un fournisseur lançait son classement officiel ?</div>
+        <ul>
+          <li><span class="tag u">P1 · insight</span>L'avantage défendable : la communauté + les cosmétiques multi-outils.</li>
+          <li><span class="tag c">coach · insight</span>Neutralité = fossé. maxxer est <b>la Suisse du dev IA</b>, le seul profil qui agrège Claude + Codex + Cursor + Antigravity.</li>
+        </ul>
+      </div>
+      <div class="fork reveal" style="grid-column:1/-1">
+        <div class="q"><span>Et si</span> maxxer vivait hors du site ?</div>
+        <ul>
+          <li><span class="tag u">P1</span>Surfaces hors site : terminal via la TUI, et Discord.</li>
+        </ul>
+        <div class="surfaces" style="padding:0 16px 16px">
+          <div class="surf"><b>README GitHub</b>Badge/carte dynamique façon github-readme-stats : rang, division, compagnon animé en SVG. Chaque README = pub permanente. <span class="c">coach</span></div>
+          <div class="surf"><b>Bot Discord</b><code>/maxxer duel @pote</code>classement du serveur, rôles auto par division, annonces de promotions. <span class="c">coach</span></div>
+          <div class="surf"><b>Rich Presence</b><code>Maxxing avec Opus
+💎 Diamant #312</code><span class="c">coach</span></div>
+          <div class="surf"><b>Statusline</b>Compagnon ASCII + rang + delta du jour en permanence pendant qu'on code. <span class="c">coach</span></div>
+        </div>
+      </div>
+      <div class="fork reveal" style="grid-column:1/-1">
+        <div class="q"><span>Et si</span> on monétisait ?</div>
+        <ul>
+          <li><span class="tag u">P1</span>Cosmétiques premium pour le compagnon.</li>
+          <li><span class="tag c">coach</span>Saisons sponsorisées (« Saison 4 présentée par X ») avec cosmétique exclusif — pub native intégrée au jeu au lieu d'une bannière.</li>
+          <li><span class="tag c">coach</span>maxxer for Teams/Schools : ligues privées payantes, dashboard d'adoption IA de l'équipe.</li>
+          <li class="dead">Marketplace — idée de départ de P1 (« pas sûr que ce soit une bonne idée »), finalement WON'T.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="insight reveal">
+      <div class="who c">Insight · coach · règle de crédibilité</div>
+      <q>Le prestige gagné ne doit JAMAIS être achetable, sinon le classement perd sa valeur — on vend du style, pas du rang.</q>
+    </div>
+    <div class="decision reveal"><span class="stamp">VERDICT P1</span><p>Jamais achetable, uniquement gagné en jouant : les formes de division du compagnon et les récompenses de saison.</p></div>
+  </div>
+</section>
+
+<!-- ================= FINALE ================= -->
+<section id="final" class="climax">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div><div class="round">Convergence · thèmes puis MoSCoW</div><h2 class="disp">Finale : la Tier List</h2></div>
+      <p>Les idées regroupées en 6 thèmes, puis classées pour le MVP. Tier list validée par P1.</p>
+    </div>
+
+    <div class="themes reveal">
+      <div class="theme" style="background:linear-gradient(160deg,#2a1440,#12101f)"><div><i class="u">1</i>Classement &amp; compétition</div></div>
+      <div class="theme" style="background:linear-gradient(160deg,#0e2a33,#12101f)"><div><i style="color:var(--cyan)">2</i>Confiance &amp; anti-triche</div></div>
+      <div class="theme" style="background:linear-gradient(160deg,#3a1032,#12101f)"><div><i class="c">3</i>Boucles virales &amp; partage</div></div>
+      <div class="theme" style="background:linear-gradient(160deg,#2a2410,#12101f)"><div><i style="color:var(--gold)">4</i>Compagnon &amp; collection</div></div>
+      <div class="theme" style="background:linear-gradient(160deg,#102a1c,#12101f)"><div><i class="u">5</i>Surfaces hors site</div></div>
+      <div class="theme" style="background:linear-gradient(160deg,#2a1010,#12101f)"><div><i style="color:var(--red)">6</i>Monétisation</div></div>
+    </div>
+
+    <div class="tiers reveal">
+      <div class="tier s">
+        <div class="badge"><big>S</big><small>MUST · MVP</small></div>
+        <div class="items">
+          <span class="it">CLI Rust open source · Claude Code + Codex</span>
+          <span class="it">maxxer inspect · chiffres seuls</span>
+          <span class="it">Login GitHub</span>
+          <span class="it">Anti-triche socle : comptage post-inscription</span>
+          <span class="it">Dédup des IDs</span>
+          <span class="it">Plafonds physiques / quotas</span>
+          <span class="it">Classements mondial · pays · amis en tokens pilotés v0</span>
+          <span class="it">Divisions par percentile</span>
+          <span class="it">Carte de partage + compagnon statique par division + OG image</span>
+          <span class="it">Lien de défi avec rang estimé avant inscription</span>
+        </div>
+      </div>
+      <div class="tier a">
+        <div class="badge"><big>A</big><small>SHOULD</small></div>
+        <div class="items">
+          <span class="it">Saisons / ligues ~50 + promo/relégation</span>
+          <span class="it">Animation d'évolution</span>
+          <span class="it">Classements Levier / Sobriété + archétypes</span>
+          <span class="it">Badge README</span>
+          <span class="it">Empreinte de rythme humain complète</span>
+        </div>
+      </div>
+      <div class="tier b">
+        <div class="badge"><big>B</big><small>COULD</small></div>
+        <div class="items">
+          <span class="it">Bot / rôles Discord</span><span class="it">Rich Presence</span><span class="it">Statusline</span><span class="it">TUI</span>
+          <span class="it">Factions</span><span class="it">Wrapped</span><span class="it">Daily drop / streak</span><span class="it">Œuf duo</span>
+          <span class="it">Achievements</span><span class="it">Cursor / Antigravity</span>
+        </div>
+      </div>
+      <div class="tier f">
+        <div class="badge"><big>✕</big><small>WON'T (pour l'instant)</small></div>
+        <div class="items">
+          <span class="it">Marketplace</span><span class="it">Cosmétiques payants</span><span class="it">Saisons sponsorisées</span><span class="it">Teams</span>
+          <span class="it">Vérification par échantillonnage fournisseur</span>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:12px"><span class="tag c">coach</span>Les briques du MVP proposées en convergence : divisions par percentile sans ligues ni saisons (une carte Diamant partageable dès le jour 1), connexion via GitHub, lancement avec Claude Code + Codex seulement. <span class="tag u" style="margin-left:6px">P1</span>valide.</p>
+
+    <div class="mini-h" style="margin-top:56px">Les trois fils rouges</div>
+    <div class="threads">
+      <div class="thread reveal">
+        <div class="n">01</div>
+        <div class="tag c" style="margin-top:8px">coach</div>
+        <p>Le score <span class="kw">« tokens pilotés »</span> est à la fois l'anti-triche, ce qui rend le Plan Pro compétitif et ce qui alimente les classements Levier/Sobriété — <b>une seule métrique résout trois tensions.</b></p>
+      </div>
+      <div class="thread reveal">
+        <div class="n">02</div>
+        <div class="tag c" style="margin-top:8px">coach</div>
+        <p>Lien de défi + carte Diamant + badge README = <b>une seule boucle</b> :</p>
+        <svg viewBox="0 0 260 150" width="100%" style="margin-top:8px" aria-label="Boucle virale">
+          <defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#c6ff3d"/></marker></defs>
+          <ellipse cx="130" cy="75" rx="96" ry="52" fill="none" stroke="#2a2540" stroke-dasharray="3 4"/>
+          <path d="M60 36 A96 52 0 0 1 200 36" fill="none" stroke="#c6ff3d" stroke-width="1.5" marker-end="url(#ar)"/>
+          <path d="M226 80 A96 52 0 0 1 150 126" fill="none" stroke="#c6ff3d" stroke-width="1.5" marker-end="url(#ar)"/>
+          <path d="M100 126 A96 52 0 0 1 36 70" fill="none" stroke="#c6ff3d" stroke-width="1.5" marker-end="url(#ar)"/>
+          <g font-family="monospace" font-size="10" fill="#e9e6f5" text-anchor="middle">
+            <text x="40" y="30">frime</text>
+            <text x="222" y="30">curiosité</text>
+            <text x="232" y="104">rang révélé</text>
+            <text x="232" y="116" fill="#8a84a6">sans compte</text>
+            <text x="125" y="146">réclamer sa place</text>
+            <text x="30" y="96">nouvelle</text><text x="30" y="108">carte</text>
+            <text x="130" y="79" fill="#ff4fd8" font-size="13" font-weight="700">∞</text>
+          </g>
+        </svg>
+      </div>
+      <div class="thread reveal">
+        <div class="n">03</div>
+        <div class="tag c" style="margin-top:8px">coach</div>
+        <p>CLI open source + inspect (confiance) et anti-triche serveur-side sont <b>la même décision</b> : toute la vérité est calculée côté serveur, <span class="kw">le client n'est qu'un capteur honnête et lisible.</span></p>
+      </div>
+    </div>
+
+    <div class="next reveal">
+      <div class="disp">Prochaine<br>quête</div>
+      <div>
+        <div class="tag c" style="margin-bottom:10px">insight · coach · critique</div>
+        <p style="font-size:16px">Avant de coder : <b>recherche technique sur les formats de stockage de Claude Code / Codex</b> — champs usage, IDs, rétention, signatures — pour valider la faisabilité de l'anti-triche.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="gg">GG WP</div>
+  <p>maxxer · journal de brainstorm · 4 techniques · statut <span class="u">complete</span></p>
+  <p style="margin-top:4px"><span class="u">■ P1</span> &nbsp; <span class="c">■ coach</span> — on vend du style, pas du rang.</p>
+</footer>
+
+<script>
+/* Journal complet : [type, auteur, phase, texte] — u = P1, c = coach, "" = non signé */
+const P = {pre:"Pré-match",cross:"Cross-Pollination",persona:"Persona Journey",chaos:"Chaos Engineering",whatif:"What If",conv:"Convergence"};
+const L = [
+["idea","u","pre","CLI Rust ultra léger qui lit les stats locales de Claude Code/Desktop, Codex, Antigravity, Cursor et les envoie au backend"],
+["idea","u","pre","Leaderboard très compétitif: tokens, conversations, messages, modèles"],
+["idea","u","pre","Achievements débloquables"],
+["idea","u","pre","Compagnon type Tamagotchi qui monte de niveau avec l'usage IA"],
+["idea","u","pre","Objets à collectionner avec raretés (commun → ultra rare)"],
+["idea","u","pre","Marketplace éventuel (pas sûr que ce soit une bonne idée)"],
+["idea","u","pre","Image de partage stylée en un clic sur X/réseaux quand un achievement tombe"],
+["idea","u","pre","Invitations entre amis pour comparer leurs stats"],
+["idea","u","pre","TUI Rust pour voir son compagnon et le leaderboard dans le terminal"],
+["idea","u","pre","Site principal Next.js, hébergé OVH ou Azure"],
+["idea","u","pre","Pubs vendues en direct à des acteurs IA plutôt que Google Ads"],
+["question","u","pre","Anti-triche: fichiers locaux modifiables — stats serveur des fournisseurs, signatures des thinking blocks, cohérence avec le plan d'abonnement?"],
+["question","u","pre","RGPD: ne jamais envoyer les conversations; comment valider sans elles?"],
+["question","u","pre","Version desktop: simple script à lancer ou app?"],
+["idea","c","cross","AI Wrapped mensuel façon Spotify Wrapped: slides verticales partageables"],
+["insight","u","cross","Un rendez-vous mensuel/annuel ne suffit pas: il faut une boucle quotidienne"],
+["idea","c","cross","Daily Drop façon Wordle + streak façon Duolingo que le compagnon protège"],
+["direction","u","cross","Daily drop / streak / consultation pendant qu'on code = mécaniques secondaires"],
+["idea","c","cross","Saisons classées façon LoL: reset ~2 mois, divisions Bronze→Maxxer, ligues de ~50"],
+["decision","u","cross","Le classement est LE cœur du produit; compagnon, collection, streak, drops = secondaires"],
+["idea","c","cross","Plusieurs classements en parallèle: mondial, pays/ville, école/entreprise, amis, par outil, par modèle"],
+["idea","u","cross","Classement efficacité: ratio tokens par message"],
+["idea","c","cross","Styles de maxxer: Sniper, Bulldozer, Chirurgien"],
+["question","c","cross","Ratio tokens/message: haut = efficace ou bas = efficace? Et un ratio peut se truquer"],
+["decision","u","cross","Deux classements d'efficacité opposés: Levier vs Sobriété"],
+["idea","c","cross","Guerre de factions saisonnière façon Pokémon Go/Splatfest"],
+["idea","u","cross","Factions issues des guerres de devs: Vim vs Emacs, Tabs vs Spaces, Mac vs Linux"],
+["idea","c","cross","Factions déclarées vs factions détectées auto par le CLI (infalsifiables)"],
+["idea","u","persona","Montée de division = carte stylée où le compagnon évolue visuellement (forme Diamant)"],
+["idea","c","persona","Évolution du compagnon liée à la division, trading card holographique, OG image + CTA 'bats-moi'"],
+["idea","u","persona","Carte partagée: stats en gros + rang de Kevin comparé à celui qui regarde (Sarah)"],
+["idea","c","persona","Lien de défi personnalisé: 'tu bats Kevin de 12%' avant inscription"],
+["insight","c","persona","Révéler la valeur AVANT l'inscription: l'inscription devient 'réclamer' plutôt qu''essayer'"],
+["idea","u","persona","Confiance: CLI open source + chiffres agrégés, jamais de contenu"],
+["idea","c","persona","maxxer --dry-run / maxxer inspect, schéma publié, builds reproductibles signés"],
+["insight","c","persona","Open source + chiffres seuls donne au tricheur la recette du payload — l'anti-triche ne peut pas reposer sur le secret du client"],
+["idea","u","chaos","Attaque #1: modifier le fichier de stats local pour gonfler les tokens"],
+["idea","c","chaos","Défense 'physique': plafonds de plausibilité et quotas réels du plan"],
+["idea","c","chaos","Défense 'temps réel': usage post-inscription, petits deltas horodatés"],
+["idea","c","chaos","Défense 'chaîne': hash du delta précédent + IDs msg_/req_ dédupliqués"],
+["idea","c","chaos","Attaque #2 'faux réaliste' — parade: vérification par échantillonnage"],
+["idea","c","chaos","Attaque #3 'ferme à tokens': agents 24/7 sur des tâches bidon"],
+["idea","c","chaos","Attaque #4 'compte mutualisé' — parade: liaison abonnement, empreinte machine"],
+["insight","c","chaos","Les quotas de plan plafonnent naturellement la ferme à tokens"],
+["decision","u","chaos","La ferme à tokens = de la triche, pas du jeu"],
+["idea","c","chaos","Score pondéré par l'humain: 'tokens pilotés'"],
+["idea","u","chaos","Signal humain: les pauses pour relire et tester le code entre deux messages"],
+["idea","c","chaos","Empreinte de rythme humain à partir des seules métadonnées"],
+["insight","c","chaos","Anti-triche RGPD-compatible: métadonnées agrégées en local, sans un mot de conversation"],
+["idea","u","whatif","Défi entre potes: inviter des amis pour débloquer son classement"],
+["question","c","whatif","Un blocage dur ressemble à du spam forcé — débloquer quoi exactement?"],
+["idea","c","whatif","Œuf du compagnon qui éclot quand un ami rejoint, variante 'duo'"],
+["insight","u","whatif","Avantage défendable: la communauté + les cosmétiques multi-outils"],
+["insight","c","whatif","Neutralité = fossé: maxxer est la Suisse du dev IA"],
+["idea","c","whatif","Badge/carte dynamique pour README GitHub"],
+["idea","u","whatif","Surfaces hors site: terminal via la TUI, et Discord"],
+["idea","c","whatif","Bot Discord: classement du serveur, /maxxer duel, rôles auto"],
+["idea","c","whatif","Discord Rich Presence: 'Maxxing avec Opus — 💎 Diamant #312'"],
+["idea","c","whatif","Intégration statusline: compagnon ASCII + rang + delta du jour"],
+["idea","u","whatif","Monétisation: cosmétiques premium pour le compagnon"],
+["insight","c","whatif","On vend du style, pas du rang"],
+["idea","c","whatif","Saisons sponsorisées par un outil IA"],
+["idea","c","whatif","maxxer for Teams/Schools: ligues privées payantes"],
+["decision","u","whatif","Jamais achetable: formes de division et récompenses de saison"],
+["insight","c","conv","6 thèmes: classement, confiance, viralité, compagnon, surfaces, monétisation"],
+["idea","c","conv","MVP: divisions par percentile sans ligues ni saisons"],
+["idea","c","conv","MVP: connexion via GitHub"],
+["idea","c","conv","MVP: lancer avec Claude Code + Codex seulement"],
+["decision","u","conv","MVP validé (MUST)"],
+["decision","u","conv","SHOULD: saisons/ligues, évolution, Levier/Sobriété, badge README, rythme humain"],
+["decision","u","conv","COULD: Discord, Rich Presence, statusline, TUI, factions, Wrapped, streak, œuf, achievements, Cursor/Antigravity"],
+["decision","u","conv","WON'T: marketplace, cosmétiques payants, saisons sponsorisées, Teams, échantillonnage"],
+["insight","c","conv","Fil rouge: 'tokens pilotés' résout trois tensions"],
+["insight","c","conv","Lien de défi + carte Diamant + badge README = une seule boucle"],
+["insight","c","conv","Open source + inspect et anti-triche serveur = la même décision"],
+["insight","c","conv","Prochaine étape: recherche technique sur les formats de stockage Claude Code/Codex"]
+];
+
+const by = (f)=>L.filter(f).length;
+const U = by(e=>e[1]==="u"), C = by(e=>e[1]==="c");
+const stats = [
+  ["Idées", by(e=>e[0]==="idea"&&e[1]==="u"), by(e=>e[0]==="idea"&&e[1]==="c")],
+  ["Insights", by(e=>e[0]==="insight"&&e[1]==="u"), by(e=>e[0]==="insight"&&e[1]==="c")],
+  ["Questions", by(e=>e[0]==="question"&&e[1]==="u"), by(e=>e[0]==="question"&&e[1]==="c")],
+  ["Décisions & directions", by(e=>(e[0]==="decision"||e[0]==="direction")&&e[1]==="u"), by(e=>(e[0]==="decision"||e[0]==="direction")&&e[1]==="c")]
+];
+
+/* scoreboard */
+const sl = document.getElementById("statlines");
+stats.forEach(([l,a,b])=>{
+  const t=a+b||1;
+  sl.insertAdjacentHTML("beforeend",`<div class="sl"><div class="lbl">${l}</div><div class="n1">${a}</div><div class="track"><b data-w="${a/t*100}" style="width:0"></b><b data-w="${b/t*100}" style="width:0"></b></div><div class="n2">${b}</div></div>`);
+});
+function countUp(el,to,ms=1100){const s=performance.now();(function f(n){const p=Math.min(1,(n-s)/ms);el.textContent=Math.round(to*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f)})(s)}
+window.addEventListener("load",()=>{
+  countUp(document.getElementById("sc-u"),U);countUp(document.getElementById("sc-c"),C);
+  countUp(document.getElementById("t-ideas"),by(e=>e[0]==="idea"));
+  countUp(document.getElementById("t-ins"),by(e=>e[0]==="insight"));
+  countUp(document.getElementById("t-dec"),by(e=>e[0]==="decision"));
+  setTimeout(()=>sl.querySelectorAll("b[data-w]").forEach(b=>b.style.width=b.dataset.w+"%"),150);
+});
+
+/* loadout */
+const lo=document.getElementById("loadout");
+L.filter(e=>e[2]==="pre"&&e[0]==="idea").forEach((e,i)=>{
+  lo.insertAdjacentHTML("beforeend",`<div class="slot"><strong>ITEM ${String(i+1).padStart(2,"0")} · P1</strong>${e[3]}</div>`);
+});
+
+/* replay strip */
+const strip=document.getElementById("strip"), ph=document.getElementById("phases"), rd=document.getElementById("evread");
+const H={decision:100,insight:80,idea:52,direction:44,question:34};
+const typeFr={idea:"idée",insight:"insight",decision:"décision",direction:"direction",question:"question"};
+const order=["pre","cross","persona","chaos","whatif","conv"];
+order.forEach(k=>{const n=L.filter(e=>e[2]===k).length;ph.insertAdjacentHTML("beforeend",`<div style="flex:${n}">${P[k]}</div>`)});
+L.forEach((e,i)=>{
+  const d=document.createElement("div");d.className="ev";d.tabIndex=0;
+  d.style.height=H[e[0]]+"%";
+  let bg=e[1]==="u"?"var(--p1)":"var(--coach)";
+  if(e[0]==="insight")bg="var(--holo)";
+  if(e[0]==="question")bg="var(--gold)";
+  if(e[0]==="decision")bg="#fff";
+  d.style.background=bg;
+  if(e[0]==="insight"||e[0]==="decision")d.style.boxShadow="0 0 0 1px "+(e[1]==="u"?"var(--p1)":"var(--coach)")+" inset";
+  const show=()=>{strip.querySelectorAll(".act").forEach(x=>x.classList.remove("act"));d.classList.add("act");
+    rd.innerHTML=`<div class="meta"><span class="${e[1]}">${e[1]==="u"?"P1":"COACH"}</span><br><span class="dim">${typeFr[e[0]]} · ${P[e[2]]}</span><br><span class="dim">#${String(i+1).padStart(2,"0")}/${L.length}</span></div><div>${e[3]}</div>`};
+  d.addEventListener("mouseenter",show);d.addEventListener("focus",show);d.addEventListener("click",show);
+  d.dataset.t=e[0];d.dataset.a=e[1];
+  strip.appendChild(d);
+});
+document.querySelectorAll(".replay-top button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll(".replay-top button").forEach(x=>x.classList.remove("on"));b.classList.add("on");
+  const f=b.dataset.f;
+  strip.querySelectorAll(".ev").forEach(ev=>{
+    const ok=f==="all"||(f==="user"&&ev.dataset.a==="u")||(f==="coach"&&ev.dataset.a==="c")||ev.dataset.t===f;
+    ev.classList.toggle("off",!ok);
+  });
+}));
+
+/* holo tilt */
+if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+  document.querySelectorAll(".holo").forEach(c=>{
+    c.addEventListener("pointermove",ev=>{
+      const r=c.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width,y=(ev.clientY-r.top)/r.height;
+      c.style.setProperty("--mx",x*100+"%");c.style.setProperty("--my",y*100+"%");
+      c.style.setProperty("--ry",(x-.5)*14+"deg");c.style.setProperty("--rx",(.5-y)*14+"deg");
+    });
+    c.addEventListener("pointerleave",()=>{c.style.setProperty("--rx","0deg");c.style.setProperty("--ry","0deg")});
+  });
+}
+
+/* reveal on scroll */
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target)}}),{threshold:.12});
+document.querySelectorAll(".reveal").forEach(el=>io.observe(el));
+</script>
+</body>
+</html>

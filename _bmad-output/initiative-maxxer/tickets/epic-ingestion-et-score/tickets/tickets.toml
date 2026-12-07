@@ -1,0 +1,61 @@
+# Découpage de l'epic Ingestion et score, validé par le créateur le 2026-12-07.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le serveur tourne sur un vrai PostgreSQL"
+description = "Les tests du serveur passent sur PostgreSQL comme sur la base embarquée, en local et en CI."
+verify = "La suite de tests passe contre un PostgreSQL réel."
+covers = ["R2"]
+after = []
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-ingestion-et-score/arch-epic-ingestion-et-score/arch-epic-ingestion-et-score.md"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Le classement compte les tokens pilotés"
+description = "Score au plafond par message humain (AD-24), matérialisé et recalculé régulièrement (AD-27)."
+verify = "Un agent laissé seul rapporte nettement moins que le même volume piloté."
+covers = ["R2"]
+after = [1]
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-ingestion-et-score/arch-epic-ingestion-et-score/arch-epic-ingestion-et-score.md"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Le serveur lève des signaux"
+description = "Signaux forts et faibles d'AD-25, seuils hors du dépôt."
+verify = "Chaque signal a un cas qui le lève et un cas honnête qui ne le lève pas."
+covers = ["R2"]
+after = [2]
+hitl = false
+risk = "high"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-ingestion-et-score/arch-epic-ingestion-et-score/arch-epic-ingestion-et-score.md"]
+
+[[entry]]
+id = 4
+type = "story"
+title = "Ranked et Open"
+description = "Un joueur signalé passe en Open (AD-26) ; les divisions se calculent sur Ranked."
+verify = "Un fichier gonflé à la main finit en Open sans toucher le top Ranked."
+covers = ["R2"]
+after = [3]
+hitl = false
+risk = "high"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-ingestion-et-score/arch-epic-ingestion-et-score/arch-epic-ingestion-et-score.md"]
+
+[[entry]]
+id = 5
+type = "story"
+title = "L'administrateur revoit et lève les signaux"
+description = "Page protégée par le secret administrateur pour lister et lever les signaux."
+verify = "Un faux positif levé ramène le joueur en Ranked."
+covers = ["R2"]
+after = [4]
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-ingestion-et-score/arch-epic-ingestion-et-score/arch-epic-ingestion-et-score.md"]
