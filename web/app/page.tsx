@@ -1,72 +1,92 @@
-import { division, leaderboard } from "../modules/boards.ts";
+import { PlayerCard, format } from "../components/PlayerCard.tsx";
+import { Companion } from "../components/Companion.tsx";
+import { DIVISIONS, division, leaderboard } from "../modules/boards.ts";
 import { db } from "../modules/db.ts";
 
 export const dynamic = "force-dynamic";
 
-const compact = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
-
 export default async function Home() {
   const players = await leaderboard(await db());
+  const podium = players.slice(0, 3);
   return (
     <main>
-      <h1>
-        Qui <em>maxxe</em> vraiment son IA ?
-      </h1>
-      <p className="lead">
-        Le classement des devs qui codent avec Claude Code. Un petit programme open source compte ton usage ; seuls des
-        chiffres quittent ta machine.
-      </p>
+      <section className="hero">
+        <h1>Montre comment tu pilotes ton IA</h1>
+        <p className="lead">
+          Chaque jour où tu codes avec Claude Code fait grimper ta carte. Ton faucon évolue avec elle.
+        </p>
+        <a className="cta" href="#rejoindre">Obtenir ma carte</a>
+      </section>
 
-      <h2 id="classement">Classement</h2>
-      {players.length === 0 ? (
-        <div className="empty">Personne n’est encore classé. La première place est libre.</div>
-      ) : (
-        <div className="table">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Joueur</th>
-                <th>Division</th>
-                <th className="num">Tokens</th>
-                <th className="num">Messages</th>
-              </tr>
-            </thead>
-            <tbody>
-              {players.map((p, i) => (
-                <tr key={p.pseudo}>
-                  <td>{i + 1}</td>
-                  <td>{p.pseudo}</td>
-                  <td>
-                    <span className={`badge ${division(i, players.length)}`}>{division(i, players.length)}</span>
-                  </td>
-                  <td className="num">{compact.format(p.tokens)}</td>
-                  <td className="num">{compact.format(p.messages)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <section id="classement" className="podium" aria-label="Les trois premiers">
+        {podium.length === 0 ? (
+          <PlayerCard pseudo="Ta place est libre" division="Bronze" />
+        ) : (
+          podium.map((p, i) => (
+            <a key={p.pseudo} href={`/joueur/${p.pseudo}`} className={`step step-${i + 1}`}>
+              <PlayerCard {...p} rank={i + 1} division={division(i, players.length)} />
+            </a>
+          ))
+        )}
+      </section>
+
+      {players.length > 3 && (
+        <section>
+          <h2>La course continue</h2>
+          <ol className="list" start={4}>
+            {players.slice(3).map((p, i) => {
+              const index = i + 3;
+              const above = players[index - 1];
+              const tier = division(index, players.length);
+              return (
+                <li key={p.pseudo}>
+                  <a href={`/joueur/${p.pseudo}`}>
+                    <span className="place">{index + 1}</span>
+                    <span className="avatar">
+                      <Companion division={tier} />
+                    </span>
+                    <span className="who">
+                      <strong>{p.pseudo}</strong>
+                      <small>
+                        à {format(above.tokens - p.tokens)} tokens de {above.pseudo}
+                      </small>
+                    </span>
+                    <span className="score">{format(p.tokens)}</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
       )}
-      <p className="note">
-        Classement provisoire : tokens d’entrée, de sortie et d’écriture de cache depuis l’inscription. Pas encore de
-        contrôle anti-triche.
-      </p>
 
-      <h2 id="rejoindre">Rejoindre</h2>
-      <p className="lead">Pour l’instant sur invitation, depuis le code source.</p>
-      <pre>
-        {`export MAXXER_API_URL=https://adresse-du-site
+      <section>
+        <h2>Cinq formes à débloquer</h2>
+        <ol className="evolution">
+          {[...DIVISIONS].reverse().map((d) => (
+            <li key={d} className={d}>
+              <Companion division={d} />
+              <span>{d}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section id="rejoindre">
+        <h2>Obtenir ma carte</h2>
+        <p className="lead">Pour l’instant sur invitation, avec le programme compilé depuis le code source.</p>
+        <pre>
+          {`export MAXXER_API_URL=https://adresse-du-site
 maxxer inspect   # voir exactement ce qui partirait
 maxxer login     # connecter ta machine
 maxxer sync      # envoyer`}
-      </pre>
-
-      <h2 id="vie-privee">Vie privée</h2>
-      <p className="lead">
-        Jamais de prompts, de réponses, de code, de chemins ni d’adresses e-mail. Des compteurs par jour, des noms de
-        modèles et des empreintes illisibles. <code>maxxer inspect</code> affiche l’envoi à l’octet près.
-      </p>
+        </pre>
+        <p className="note">
+          Jamais de prompts, de réponses, de code, de chemins ni d’adresses e-mail : seulement des compteurs, des noms de
+          modèles et des empreintes illisibles. Classement provisoire, sans contrôle anti-triche : tokens d’entrée, de
+          sortie et d’écriture de cache depuis l’inscription.
+        </p>
+      </section>
     </main>
   );
 }
