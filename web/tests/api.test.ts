@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb } from "../modules/db.ts";
 import { receiveReport } from "../modules/ingest.ts";
+import { division, leaderboard } from "../modules/boards.ts";
 import { approve, deviceCode, deviceToken, sha256 } from "../modules/players.ts";
 
 process.env.MAXXER_ADMIN_SECRET = "secret-de-test-0123456789";
@@ -11,7 +12,7 @@ const db = await openDb("");
 const post = (body: string, headers: Record<string, string> = {}) =>
   new Request("http://localhost/x", { method: "POST", body, headers });
 const approval = (user_code: string, secret: string) =>
-  post(new URLSearchParams({ user_code, secret }).toString());
+  post(new URLSearchParams({ user_code, secret, pseudo: "kevin" }).toString());
 
 async function login(): Promise<string> {
   const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: "a".repeat(64) };
@@ -83,4 +84,20 @@ test("connexion, chaîne et machine-jour", async () => {
   assert.equal((await send("{}"))[0], 400);
   assert.equal((await send(envoi(3, null, 1, "2026-02-31")))[0], 400);
   assert.equal((await send("x".repeat((1 << 20) + 1)))[0], 413);
+});
+
+test("classement : après l'inscription seulement, sans compter deux fois", async () => {
+  await db.query("DELETE FROM machines");
+  const today = new Date().toISOString().slice(0, 10);
+  // Deux connexions de la même installation renvoient les mêmes jours.
+  for (let i = 0; i < 2; i++) {
+    const token = await login();
+    const auth = { Authorization: `Bearer ${token}` };
+    const old = envoi(1, null, 1000, "2020-01-01");
+    assert.equal((await receiveReport(db, post(old, auth))).status, 200);
+    assert.equal((await receiveReport(db, post(envoi(2, sha256(old), 100, today), auth))).status, 200);
+  }
+  assert.deepEqual(await leaderboard(db), [{ pseudo: "kevin", tokens: 102, messages: 1 }]);
+  assert.equal(division(0, 1), "Diamant");
+  assert.equal(division(99, 100), "Bronze");
 });

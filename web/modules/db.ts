@@ -1,5 +1,5 @@
 // PostgreSQL via DATABASE_URL ; sinon, en développement, PGlite embarqué.
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 export interface Query {
@@ -10,10 +10,13 @@ export interface Db extends Query {
   transaction<T>(work: (tx: Query) => Promise<T>): Promise<T>;
 }
 
-const MIGRATION = path.join(process.cwd(), "..", "db", "migrations", "001_init.sql");
+const MIGRATIONS = path.join(process.cwd(), "..", "db", "migrations");
 
 export async function openDb(url = process.env.DATABASE_URL, dataDir?: string): Promise<Db> {
-  const schema = await readFile(MIGRATION, "utf8");
+  // Chaque migration est rejouable : on les applique toutes, dans l'ordre.
+  const files = (await readdir(MIGRATIONS)).filter((f) => f.endsWith(".sql")).sort();
+  const parts = await Promise.all(files.map((f) => readFile(path.join(MIGRATIONS, f), "utf8")));
+  const schema = parts.join("\n");
   if (url) {
     const { default: pg } = await import("pg");
     const pool = new pg.Pool({ connectionString: url });

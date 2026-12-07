@@ -48,7 +48,7 @@ export async function deviceToken(db: Db, request: Request): Promise<Response> {
   const hash = sha256(body.device_code);
   return db.transaction(async (tx) => {
     const { rows } = await tx.query(
-      `SELECT installation_id, os_fingerprint, approved, expires_at < now() AS expired
+      `SELECT installation_id, os_fingerprint, pseudo, approved, expires_at < now() AS expired
        FROM device_requests WHERE device_code_hash = $1 FOR UPDATE`,
       [hash],
     );
@@ -57,8 +57,8 @@ export async function deviceToken(db: Db, request: Request): Promise<Response> {
     if (!found.approved) return fail("authorization_pending");
     const token = randomBytes(32).toString("base64url");
     await tx.query(
-      "INSERT INTO machines (token_hash, installation_id, os_fingerprint) VALUES ($1, $2, $3)",
-      [sha256(token), found.installation_id, found.os_fingerprint],
+      "INSERT INTO machines (token_hash, installation_id, os_fingerprint, pseudo) VALUES ($1, $2, $3, $4)",
+      [sha256(token), found.installation_id, found.os_fingerprint, found.pseudo],
     );
     await tx.query("DELETE FROM device_requests WHERE device_code_hash = $1", [hash]);
     return Response.json({ access_token: token });
@@ -77,9 +77,13 @@ export async function approve(db: Db, request: Request): Promise<Response> {
     new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   if (!isAdmin(form.get("secret") ?? "")) return reply(403, "Secret refusé.");
   const code = (form.get("user_code") ?? "").trim().toUpperCase();
+  const pseudo = (form.get("pseudo") ?? "").trim();
+  if (!/^[A-Za-z0-9_-]{2,20}$/.test(pseudo)) {
+    return reply(400, "Pseudo : 2 à 20 lettres, chiffres, - ou _.");
+  }
   const { rows } = await db.query(
-    "UPDATE device_requests SET approved = true WHERE user_code = $1 AND expires_at > now() RETURNING 1",
-    [code],
+    "UPDATE device_requests SET approved = true, pseudo = $2 WHERE user_code = $1 AND expires_at > now() RETURNING 1",
+    [code, pseudo],
   );
   return rows.length ? reply(200, "Machine validée.") : reply(404, "Code inconnu ou expiré.");
 }

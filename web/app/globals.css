@@ -1,0 +1,30 @@
+:root {
+  --bg: #0c0d10; --panel: #14161b; --line: #262a33; --text: #eef0f4; --muted: #9097a6; --accent: #c6f44d;
+  --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, sans-serif; }
+.page { max-width: 820px; margin: 0 auto; padding: 0 1.25rem 4rem; }
+header { display: flex; justify-content: space-between; align-items: baseline; padding: 1.25rem 0; border-bottom: 1px solid var(--line); }
+.logo { font: 700 1.25rem var(--mono); color: var(--text); text-decoration: none; }
+.logo span { color: var(--accent); }
+nav a { color: var(--muted); margin-left: 1.25rem; text-decoration: none; }
+nav a:hover { color: var(--text); }
+h1 { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.05; letter-spacing: -0.03em; margin: 3.5rem 0 1rem; }
+h1 em { font-style: normal; color: var(--accent); }
+h2 { font-size: 1.25rem; margin: 3.5rem 0 1rem; }
+.lead, .note { color: var(--muted); max-width: 36rem; }
+.note { font-size: 0.875rem; }
+.table { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 500; font-size: 0.8rem; }
+.num { text-align: right; font-family: var(--mono); }
+.badge { font: 600 0.75rem var(--mono); padding: 0.15rem 0.5rem; border-radius: 99px; border: 1px solid currentColor; }
+.Diamant { color: #7fe7ff; } .Platine { color: #b9f2d0; } .Or { color: #ffd45e; } .Argent { color: #ccd3df; } .Bronze { color: #e0a070; }
+.empty { padding: 2.5rem 1rem; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; overflow-x: auto; font: 0.9rem/1.7 var(--mono); }
+form { display: grid; gap: 1rem; max-width: 22rem; }
+input { display: block; width: 100%; margin-top: 0.25rem; padding: 0.6rem; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; }
+button { padding: 0.7rem; border: 0; border-radius: 8px; background: var(--accent); color: #111; font: 600 1rem system-ui, sans-serif; cursor: pointer; }
