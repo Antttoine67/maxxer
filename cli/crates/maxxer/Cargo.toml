@@ -13,8 +13,12 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
+sha2.workspace = true
+time.workspace = true
+ureq.workspace = true
+keyring.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
 serde_json.workspace = true
-sha2.workspace = true

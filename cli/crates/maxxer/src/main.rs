@@ -3,13 +3,26 @@
 
 mod envoi;
 mod etat;
+#[cfg(test)]
+#[path = "../tests/serveur/mod.rs"]
+#[allow(dead_code)]
+mod faux_serveur;
+mod file;
+mod jeton;
+mod login;
+mod reseau;
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use releve::Jour;
+use releve::{Jour, Releve};
 use sources::claude_code;
+
+use crate::etat::Blocage;
+use crate::jeton::Magasin;
+use crate::reseau::Serveur;
 
 #[derive(Parser)]
 #[command(
@@ -30,6 +43,17 @@ enum Commande {
         #[arg(long, value_parser = jour)]
         day: Option<Jour>,
     },
+    /// Connecte cette machine à ton compte.
+    Login,
+    /// Envoie les relevés nouveaux, dans l'ordre.
+    Sync {
+        /// Montre le prochain envoi sans rien envoyer ni écrire.
+        #[arg(long)]
+        dry_run: bool,
+        /// N'affiche que les erreurs.
+        #[arg(long)]
+        quiet: bool,
+    },
 }
 
 fn jour(s: &str) -> Result<Jour, String> {
@@ -37,31 +61,46 @@ fn jour(s: &str) -> Result<Jour, String> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match cli.commande {
-        Commande::Inspect { day } => match inspect(day.as_ref()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("maxxer : {e}");
-                ExitCode::FAILURE
-            }
-        },
+    let resultat = match Cli::parse().commande {
+        Commande::Inspect { day } => inspect(day.as_ref()),
+        Commande::Login => connexion(),
+        Commande::Sync { dry_run: true, .. } => inspect(None),
+        Commande::Sync { quiet, .. } => sync(quiet),
+    };
+    match resultat {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("maxxer : {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-fn inspect(jour: Option<&Jour>) -> Result<(), String> {
+/// Relevés recalculés ; `None` sans dossier de transcripts.
+fn lire_releves() -> Result<Option<Vec<Releve>>, String> {
     let emplacements = claude_code::Emplacements::par_defaut();
     if !emplacements.existe() {
+        return Ok(None);
+    }
+    claude_code::lire(&emplacements)
+        .map(Some)
+        .map_err(|e| format!("lecture des transcripts Claude Code impossible : {e}"))
+}
+
+fn dossier() -> Result<PathBuf, String> {
+    etat::dossier_donnees().ok_or_else(|| "dossier de données introuvable".to_owned())
+}
+
+fn inspect(jour: Option<&Jour>) -> Result<(), String> {
+    let Some(releves) = lire_releves()? else {
         eprintln!("Aucun dossier de transcripts Claude Code trouvé : rien à envoyer.");
         return Ok(());
-    }
+    };
     let dossier = etat::dossier_donnees();
     let etat = match dossier.as_deref() {
         Some(d) => etat::lire_etat(d).map_err(|e| e.to_string())?,
         None => etat::Etat::default(),
     };
-    let releves = claude_code::lire(&emplacements)
-        .map_err(|e| format!("lecture des transcripts Claude Code impossible : {e}"))?;
     let envoi = envoi::construire(releves, &etat, dossier.as_deref(), jour, envoi::client()?)
         .map_err(|e| e.to_string())?;
     match envoi {
@@ -74,6 +113,70 @@ fn inspect(jour: Option<&Jour>) -> Result<(), String> {
                 .and_then(|()| sortie.flush())
                 .map_err(|e| format!("écriture impossible : {e}"))?;
         }
+    }
+    Ok(())
+}
+
+const SANS_SERVEUR: &str = "serveur non configuré (MAXXER_API_URL) : rien n'est envoyé";
+
+fn connexion() -> Result<(), String> {
+    let serveur = Serveur::configure()?.ok_or(SANS_SERVEUR)?;
+    let dossier = dossier()?;
+    let magasin = jeton::Systeme::nouveau(&dossier);
+    login::connecter(&dossier, &serveur, &magasin, &envoi::client()?)
+}
+
+fn message_blocage(blocage: Blocage) -> String {
+    match blocage {
+        Blocage::Conflit => "le serveur a refusé un envoi : plus rien n'est envoyé. Refais maxxer login pour repartir avec une nouvelle machine.",
+        Blocage::Revoque => "cette machine n'est plus autorisée. Refais maxxer login.",
+    }
+    .to_owned()
+}
+
+fn sync(quiet: bool) -> Result<(), String> {
+    let dire = |message: &str| {
+        if !quiet {
+            eprintln!("{message}");
+        }
+    };
+    let Some(serveur) = Serveur::configure()? else {
+        dire(&format!("maxxer : {SANS_SERVEUR}"));
+        return Ok(());
+    };
+    let dossier = dossier()?;
+    let Some(jeton) = jeton::Systeme::nouveau(&dossier).lire()? else {
+        if !quiet {
+            inspect(None)?;
+        }
+        dire("Rien n'a été envoyé : lance maxxer login.");
+        return Ok(());
+    };
+    let Some(_verrou) =
+        etat::verrouiller(&dossier).map_err(|e| format!("verrou impossible : {e}"))?
+    else {
+        dire("Une autre synchro est en cours.");
+        return Ok(());
+    };
+    let mut etat = etat::lire_etat(&dossier).map_err(|e| e.to_string())?;
+    if let Some(blocage) = etat.blocage {
+        return Err(message_blocage(blocage));
+    }
+    file::reprendre(&dossier, &etat).map_err(|e| e.to_string())?;
+    etat::purger_empreintes(&dossier);
+    if let Some(releves) = lire_releves()? {
+        let client = envoi::client()?;
+        let lots = envoi::decouper(releves, &etat, Some(&dossier), None, &client)
+            .map_err(|e| e.to_string())?;
+        file::figer(&dossier, &mut etat, lots, &client).map_err(|e| e.to_string())?;
+    }
+    match file::envoyer(&dossier, &mut etat, &serveur, &jeton).map_err(|e| e.to_string())? {
+        file::Issue::Vide(0) => dire("Rien de nouveau à envoyer."),
+        file::Issue::Vide(n) => dire(&format!("Envois acceptés : {n}.")),
+        file::Issue::Remise(raison) => dire(&format!(
+            "{raison} : les relevés partiront à la prochaine synchro."
+        )),
+        file::Issue::Bloque(blocage) => return Err(message_blocage(blocage)),
     }
     Ok(())
 }

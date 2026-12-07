@@ -9,7 +9,7 @@ Capteur local qui mesure l'usage de Claude Code (et bientôt Codex) et prépare 
 | `cli/` | Le code Rust (workspace Cargo). |
 | `cli/crates/releve/` | Types du contrat `releve.v1`, fusion et sérialisation. |
 | `cli/crates/sources/` | Lecture des données locales (Claude Code), fixtures de test. |
-| `cli/crates/maxxer/` | Le binaire `maxxer` (commande `inspect`). |
+| `cli/crates/maxxer/` | Le binaire `maxxer` (commandes `inspect`, `login`, `sync`). |
 | `contracts/` | Schéma JSON du relevé (`releve.v1.schema.json`), source de vérité partagée. |
 | `.github/workflows/` | CI (`cli.yml` : fmt, clippy, tests sur Linux, Windows, macOS). |
 | `_bmad-output/` | Documents produit : brainstorm, recherche, PRD, architecture, epics et stories. |
@@ -23,4 +23,6 @@ Depuis `cli/` :
 cargo test --workspace --locked
 cargo run -p maxxer -- inspect
 cargo run -p maxxer -- inspect --day 2026-12-07
+cargo run -p maxxer -- login     # demande MAXXER_API_URL
+cargo run -p maxxer -- sync      # idem
 ```

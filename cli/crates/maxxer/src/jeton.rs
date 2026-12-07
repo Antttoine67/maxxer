@@ -1,0 +1,106 @@
+//! Rangement du jeton machine : trousseau du système ; sur un Linux sans
+//! trousseau, fichier `token` en 0600 dans le dossier de données.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const SERVICE: &str = "maxxer";
+const COMPTE: &str = "jeton-machine";
+
+/// Où le jeton a été rangé.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Rangement {
+    Trousseau,
+    Fichier,
+}
+
+pub trait Magasin {
+    fn lire(&self) -> Result<Option<String>, String>;
+    fn ranger(&self, jeton: &str) -> Result<Rangement, String>;
+}
+
+pub struct Systeme {
+    fichier: PathBuf,
+    /// `MAXXER_TOKEN_STORE=file`, pour les tests : ignoré par un binaire de
+    /// production hors Linux.
+    fichier_seul: bool,
+}
+
+/// Le repli fichier n'existe que sous Linux (et dans les binaires de test).
+const REPLI: bool = cfg!(any(target_os = "linux", debug_assertions));
+
+impl Systeme {
+    pub fn nouveau(dossier: &Path) -> Systeme {
+        let demande = std::env::var("MAXXER_TOKEN_STORE").is_ok_and(|v| v == "file");
+        Systeme {
+            fichier: dossier.join("token"),
+            fichier_seul: REPLI && demande,
+        }
+    }
+
+    fn ecrire_fichier(&self, jeton: &str) -> io::Result<()> {
+        use std::io::Write;
+        if let Some(parent) = self.fichier.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match fs::remove_file(&self.fichier) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut options = fs::File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&self.fichier)?.write_all(jeton.as_bytes())
+    }
+}
+
+fn entree() -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new(SERVICE, COMPTE)
+}
+
+impl Magasin for Systeme {
+    fn lire(&self) -> Result<Option<String>, String> {
+        if REPLI {
+            match fs::read_to_string(&self.fichier) {
+                Ok(j) => return Ok(Some(j)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("lecture du jeton impossible : {e}")),
+            }
+        }
+        if self.fichier_seul {
+            return Ok(None);
+        }
+        match entree().and_then(|e| e.get_password()) {
+            Ok(j) => Ok(Some(j)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            // Linux sans service de secrets : pas de trousseau, donc pas de jeton.
+            Err(_) if cfg!(target_os = "linux") => Ok(None),
+            Err(e) => Err(format!("trousseau du système inaccessible : {e}")),
+        }
+    }
+
+    fn ranger(&self, jeton: &str) -> Result<Rangement, String> {
+        if !self.fichier_seul {
+            match entree().and_then(|e| e.set_password(jeton)) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&self.fichier);
+                    return Ok(Rangement::Trousseau);
+                }
+                Err(e) if !cfg!(target_os = "linux") => {
+                    return Err(format!(
+                        "rangement du jeton dans le trousseau impossible : {e}"
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        self.ecrire_fichier(jeton)
+            .map_err(|e| format!("écriture du jeton impossible : {e}"))?;
+        Ok(Rangement::Fichier)
+    }
+}

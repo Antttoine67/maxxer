@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use releve::{
-    Arch, Client, Envoi, Jour, MAX_EMPREINTES, MAX_RELEVES, Os, Releve, SchemaV1, Semver,
-    fusion_max,
+    Arch, Client, Empreinte128, Envoi, Jour, MAX_EMPREINTES, MAX_RELEVES, Os, Releve, SchemaV1,
+    Semver, Sha256Hex, fusion_max,
 };
 
 use crate::etat::{self, ErreurEtat, Etat};
@@ -30,8 +30,10 @@ pub fn client() -> Result<Client, String> {
     })
 }
 
+/// Taille maximale du corps d'un envoi.
+pub const MAX_OCTETS: usize = 1 << 20;
+
 /// Rend le prochain envoi, ou `None` si aucun (jour, outil) n'a monté.
-/// Les relevés partent du plus ancien au plus récent, 64 au plus.
 pub fn construire(
     actuels: Vec<Releve>,
     etat: &Etat,
@@ -39,10 +41,41 @@ pub fn construire(
     filtre_jour: Option<&Jour>,
     client: Client,
 ) -> Result<Option<Envoi>, ErreurEtat> {
-    let mut actuels = actuels;
+    let premier = decouper(actuels, etat, dossier, filtre_jour, &client)?
+        .into_iter()
+        .next();
+    Ok(premier.map(|releves| envoi(etat.next_seq, etat.last_hash, client, releves)))
+}
+
+pub fn envoi(
+    seq: u64,
+    prev_hash: Option<Sha256Hex>,
+    client: Client,
+    releves: Vec<Releve>,
+) -> Envoi {
+    Envoi {
+        schema_version: SchemaV1,
+        seq,
+        prev_hash,
+        client,
+        releves,
+    }
+}
+
+/// Tout ce qui doit partir, réparti en envois d'au plus 64 relevés et 1 Mio,
+/// du plus ancien au plus récent. Un relevé trop gros à lui seul est scindé :
+/// même jour, mêmes cumuls, empreintes réparties sur des envois successifs.
+pub fn decouper(
+    mut actuels: Vec<Releve>,
+    etat: &Etat,
+    dossier: Option<&Path>,
+    filtre_jour: Option<&Jour>,
+    client: &Client,
+) -> Result<Vec<Vec<Releve>>, ErreurEtat> {
     actuels.sort_by(|a, b| a.day.cmp(&b.day).then(a.tool.cmp(&b.tool)));
 
-    let mut releves = Vec::new();
+    let mut lots = Vec::new();
+    let mut lot: Vec<Releve> = Vec::new();
     for mut r in actuels {
         if filtre_jour.is_some_and(|j| *j != r.day) {
             continue;
@@ -51,30 +84,64 @@ pub fn construire(
             let deja = etat::empreintes_envoyees(d, r.tool, &r.day)?;
             r.fingerprints.new.retain(|e| !deja.contains(e));
         }
-        // Le reste partira dans un envoi suivant (découpage : story 1.3).
-        r.fingerprints.new.truncate(MAX_EMPREINTES);
         let ancien = etat.last_sent.get(&r.tool).and_then(|m| m.get(&r.day));
-        let r = match ancien {
+        let mut r = match ancien {
             Some(a) => match fusion_max(a, &r) {
                 Some(f) => f,
                 None => continue,
             },
             None => r,
         };
-        releves.push(r);
-        if releves.len() == MAX_RELEVES {
-            break;
+        let mut restantes = std::mem::take(&mut r.fingerprints.new);
+        loop {
+            if lot.len() == MAX_RELEVES {
+                lots.push(std::mem::take(&mut lot));
+            }
+            if restantes.len() <= MAX_EMPREINTES {
+                lot.push(avec(&r, &restantes));
+                if taille(&lot, client) <= MAX_OCTETS {
+                    break;
+                }
+                lot.pop();
+            }
+            if !lot.is_empty() {
+                lots.push(std::mem::take(&mut lot));
+                continue;
+            }
+            // Seul dans son envoi et encore trop gros : on le scinde.
+            let n = capacite(&r, &restantes, client);
+            let suite = restantes.split_off(n);
+            lots.push(vec![avec(&r, &restantes)]);
+            restantes = suite;
         }
     }
-
-    if releves.is_empty() {
-        return Ok(None);
+    if !lot.is_empty() {
+        lots.push(lot);
     }
-    Ok(Some(Envoi {
-        schema_version: SchemaV1,
-        seq: etat.next_seq,
-        prev_hash: etat.last_hash,
-        client,
-        releves,
-    }))
+    Ok(lots)
+}
+
+fn avec(r: &Releve, empreintes: &[Empreinte128]) -> Releve {
+    let mut r = r.clone();
+    r.fingerprints.new = empreintes.to_vec();
+    r
+}
+
+/// Taille sérialisée, avec le `seq` et le `prev_hash` les plus longs possibles.
+fn taille(releves: &[Releve], client: &Client) -> usize {
+    let pire = envoi(
+        u64::MAX,
+        Some(Sha256Hex([0; 32])),
+        client.clone(),
+        releves.to_vec(),
+    );
+    releve::serialiser(&pire).len()
+}
+
+/// Nombre d'empreintes que `r` peut porter seul dans un envoi (au moins 1).
+fn capacite(r: &Releve, empreintes: &[Empreinte128], client: &Client) -> usize {
+    let une = taille(&[avec(r, &empreintes[..1])], client);
+    let deux = taille(&[avec(r, &empreintes[..2])], client);
+    let n = 1 + MAX_OCTETS.saturating_sub(une) / (deux - une);
+    n.min(MAX_EMPREINTES).min(empreintes.len() - 1)
 }
