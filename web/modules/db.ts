@@ -1,0 +1,57 @@
+// PostgreSQL via DATABASE_URL ; sinon, en développement, PGlite embarqué.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+export interface Query {
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+}
+
+export interface Db extends Query {
+  transaction<T>(work: (tx: Query) => Promise<T>): Promise<T>;
+}
+
+const MIGRATION = path.join(process.cwd(), "..", "db", "migrations", "001_init.sql");
+
+export async function openDb(url = process.env.DATABASE_URL, dataDir?: string): Promise<Db> {
+  const schema = await readFile(MIGRATION, "utf8");
+  if (url) {
+    const { default: pg } = await import("pg");
+    const pool = new pg.Pool({ connectionString: url });
+    await pool.query(schema);
+    return {
+      query: (sql, params) => pool.query(sql, params) as any,
+      async transaction(work) {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          const result = await work({ query: (s, p) => client.query(s, p) as any });
+          await client.query("COMMIT");
+          return result;
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+    };
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("DATABASE_URL est obligatoire en production");
+  }
+  const { PGlite } = await import("@electric-sql/pglite");
+  const lite = new PGlite(dataDir);
+  await lite.exec(schema);
+  return {
+    query: (sql, params) => lite.query(sql, params as any[]) as any,
+    transaction: (work) =>
+      lite.transaction((tx) => work({ query: (s, p) => tx.query(s, p as any[]) as any })) as any,
+  };
+}
+
+const shared = globalThis as { maxxerDb?: Promise<Db> };
+
+export function db(): Promise<Db> {
+  shared.maxxerDb ??= openDb(process.env.DATABASE_URL, path.join(process.cwd(), ".data"));
+  return shared.maxxerDb;
+}

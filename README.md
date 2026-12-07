@@ -10,6 +10,8 @@ Capteur local qui mesure l'usage de Claude Code (et bientôt Codex) et prépare 
 | `cli/crates/releve/` | Types du contrat `releve.v1`, fusion et sérialisation. |
 | `cli/crates/sources/` | Lecture des données locales (Claude Code), fixtures de test. |
 | `cli/crates/maxxer/` | Le binaire `maxxer` (commandes `inspect`, `login`, `sync`). |
+| `web/` | Serveur (Next.js) qui reçoit les envois. Voir `web/README.md`. |
+| `db/migrations/` | Schéma PostgreSQL. |
 | `contracts/` | Schéma JSON du relevé (`releve.v1.schema.json`), source de vérité partagée. |
 | `.github/workflows/` | CI (`cli.yml` : fmt, clippy, tests sur Linux, Windows, macOS). |
 | `_bmad-output/` | Documents produit : brainstorm, recherche, PRD, architecture, epics et stories. |
