@@ -37,7 +37,7 @@ export default async function Home() {
         <section>
           <h2>La course continue</h2>
           <ol className="list" start={4}>
-            {players.slice(3).map((p, i) => {
+            {players.slice(3, 100).map((p, i) => {
               const index = i + 3;
               const above = players[index - 1];
               const tier = division(index, players.length);
@@ -68,7 +68,7 @@ export default async function Home() {
           <h2>Open</h2>
           <p className="lead">Chiffres inhabituels : visibles ici, hors du classement tant qu’ils ne sont pas vérifiés.</p>
           <ul className="list">
-            {open.map((p) => (
+            {open.slice(0, 20).map((p) => (
               <li key={p.pseudo}>
                 <a href={`/joueur/${p.pseudo}`} className="plain">
                   <strong>{p.pseudo}</strong>

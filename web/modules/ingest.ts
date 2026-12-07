@@ -26,6 +26,18 @@ export async function receiveReport(db: Db, request: Request): Promise<Response>
   );
   if (!known.length) return revoked();
 
+  // Avant de lire le corps : un jeton trop bavard ne coûte presque rien.
+  const { rows: recent } = await db.query(
+    "SELECT count(*)::int AS n FROM reports WHERE machine_id = $1 AND received_at > now() - interval '1 hour'",
+    [known[0].id],
+  );
+  if (recent[0].n >= MAX_PER_HOUR) {
+    return Response.json(
+      { error: { code: "rate_limited", message: "trop d'envois" } },
+      { status: 429, headers: { "Retry-After": "3600" } },
+    );
+  }
+
   const body = await readBody(request);
   if (!body) return apiError(413, "too_large", "envoi de plus de 1 Mio");
   const text = body.toString("utf8");
@@ -62,17 +74,6 @@ export async function receiveReport(db: Db, request: Request): Promise<Response>
     if (envoi.seq > expected) return conflict("seq_gap");
     if (envoi.prev_hash !== machine.last_hash) return conflict("chain_mismatch");
 
-    const { rows: recent } = await tx.query(
-      "SELECT count(*)::int AS n FROM reports WHERE machine_id = $1 AND received_at > now() - interval '1 hour'",
-      [machine.id],
-    );
-    if (recent[0].n >= MAX_PER_HOUR) {
-      return Response.json(
-        { error: { code: "rate_limited", message: "trop d'envois" } },
-        { status: 429, headers: { "Retry-After": "3600" } },
-      );
-    }
-
     await tx.query("INSERT INTO reports (machine_id, seq, hash, body) VALUES ($1, $2, $3, $4)", [
       machine.id,
       envoi.seq,
@@ -92,7 +93,7 @@ export async function receiveReport(db: Db, request: Request): Promise<Response>
 /** Le motif du schéma admet le 31 février ; PostgreSQL non. */
 function realDay({ day }: { day: string }): boolean {
   const date = new Date(`${day}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
+  return day >= "2000" && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
 }
 
 /** Chaque compteur d'une machine-jour vaut le maximum reçu ; une baisse est signalée. */
@@ -133,17 +134,16 @@ async function store(tx: Query, machine: number, releve: any): Promise<void> {
 }
 
 async function flagFall(tx: Query, key: unknown[], releve: any): Promise<void> {
-  const { rows } = await tx.query(
-    "SELECT model, input_tokens, output_tokens, cache_write_tokens FROM machine_day_models WHERE machine_id = $1 AND day = $2 AND tool = $3",
-    key,
-  );
-  const fell = rows.some((old) => {
-    const now = releve.models.find((m: any) => m.model === old.model);
-    return (
-      !now ||
-      ["input_tokens", "output_tokens", "cache_write_tokens"].some((c) => now[c] < Number(old[c]))
-    );
-  });
+  const where = "WHERE machine_id = $1 AND day = $2 AND tool = $3";
+  const lower = (columns: readonly string[], old: any, now: any) => columns.some((c) => now[c] < Number(old[c]));
+  const { rows: totals } = await tx.query(`SELECT * FROM machine_days ${where}`, key);
+  const { rows: models } = await tx.query(`SELECT * FROM machine_day_models ${where}`, key);
+  const fell =
+    totals.some((old) => lower(["human_messages", "assistant_messages", "subagent_messages"], old, releve)) ||
+    models.some((old) => {
+      const now = releve.models.find((m: any) => m.model === old.model);
+      return !now || lower(COUNTERS, old, now);
+    });
   if (!fell) return;
   await tx.query(
     `INSERT INTO signals (player, type, day, strong)

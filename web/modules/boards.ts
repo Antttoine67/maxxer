@@ -19,8 +19,7 @@ export async function leaderboard(db: Db): Promise<Player[]> {
            bool_or(f.player IS NOT NULL) AS open
     FROM scores s LEFT JOIN flagged f USING (player)
     GROUP BY s.player
-    ORDER BY tokens DESC, s.player
-    LIMIT 100`);
+    ORDER BY tokens DESC, s.player`);
   return rows.map((r) => ({
     pseudo: r.player,
     tokens: Number(r.tokens),

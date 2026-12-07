@@ -65,10 +65,18 @@ export async function deviceToken(db: Db, request: Request): Promise<Response> {
   });
 }
 
+let failures: number[] = [];
+
 /** Sans secret d'au moins 16 caractères, aucune validation n'est possible. */
 export function isAdmin(given: string): boolean {
   const secret = process.env.MAXXER_ADMIN_SECRET ?? "";
-  return secret.length >= 16 && timingSafeEqual(Buffer.from(sha256(given)), Buffer.from(sha256(secret)));
+  // Dix échecs par minute au plus, pour qu'on ne puisse pas deviner à la chaîne.
+  const now = Date.now();
+  failures = failures.filter((at) => now - at < 60_000);
+  if (failures.length >= 10) return false;
+  const ok = secret.length >= 16 && timingSafeEqual(Buffer.from(sha256(given)), Buffer.from(sha256(secret)));
+  if (!ok) failures.push(now);
+  return ok;
 }
 
 export async function approve(db: Db, request: Request): Promise<Response> {

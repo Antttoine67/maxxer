@@ -4,7 +4,18 @@ export async function register() {
   const { db } = await import("./modules/db.ts");
   const { recompute, thresholds } = await import("./modules/score.ts");
   if (!thresholds()) console.warn("MAXXER_SIGNALS absent ou incomplet : aucun contrôle anti-triche.");
-  const run = async () => recompute(await db()).catch((e) => console.error("recalcul des scores :", e.message));
+  let busy = false;
+  const run = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await recompute(await db());
+    } catch (error) {
+      console.error("recalcul des scores :", (error as Error).message);
+    } finally {
+      busy = false;
+    }
+  };
   setInterval(run, 60_000).unref();
   await run();
 }

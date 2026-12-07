@@ -20,6 +20,8 @@ export async function openDb(url = process.env.DATABASE_URL, dataDir?: string): 
   if (url) {
     const { default: pg } = await import("pg");
     const pool = new pg.Pool({ connectionString: url });
+    // Sans écouteur, une connexion coupée au repos arrête le serveur.
+    pool.on("error", (error) => console.error("base de données :", error.message));
     await pool.query(schema);
     return {
       query: (sql, params) => pool.query(sql, params) as any,
@@ -55,6 +57,10 @@ export async function openDb(url = process.env.DATABASE_URL, dataDir?: string): 
 const shared = globalThis as { maxxerDb?: Promise<Db> };
 
 export function db(): Promise<Db> {
-  shared.maxxerDb ??= openDb(process.env.DATABASE_URL, path.join(process.cwd(), ".data"));
+  // Un échec n'est pas gardé en cache : la requête suivante réessaie.
+  shared.maxxerDb ??= openDb(process.env.DATABASE_URL, path.join(process.cwd(), ".data")).catch((error) => {
+    shared.maxxerDb = undefined;
+    throw error;
+  });
   return shared.maxxerDb;
 }

@@ -23,7 +23,6 @@ async function login(pseudo = "kevin"): Promise<string> {
   const code = await (await deviceCode(db, post(JSON.stringify(demand)))).json();
   const ask = () => deviceToken(db, post(JSON.stringify({ device_code: code.device_code })));
   assert.equal((await (await ask()).json()).error, "authorization_pending");
-  assert.equal((await approve(db, approval(code.user_code, "mauvais"))).status, 403);
   assert.equal((await approve(db, approval(code.user_code, process.env.MAXXER_ADMIN_SECRET!, pseudo))).status, 200);
   const { access_token } = await (await ask()).json();
   assert.equal((await (await ask()).json()).error, "expired_token");
@@ -189,4 +188,71 @@ test("signaux : un cumul qui baisse est signalé, le maximum est gardé", async 
   await receiveReport(db, post(first, auth));
   await receiveReport(db, post(envoi(2, sha256(first), 5, today), auth));
   assert.deepEqual(await raised(), ["kevin falling_totals"]);
+});
+
+test("triche : dates futures, volume absurde, ancienne date", async () => {
+  await reset();
+  await play("voyageur", (r) => (r.day = "2099-01-01"));
+  await play("enorme", (r) => {
+    r.models = Array.from({ length: 32 }, (_, i) => ({
+      ...r.models[0],
+      model: `m${i}`,
+      input_tokens: Number.MAX_SAFE_INTEGER,
+      output_tokens: Number.MAX_SAFE_INTEGER,
+    }));
+  });
+  await play("honnete");
+  await recompute(db, LIMITS);
+  assert.deepEqual((await leaderboard(db)).map((p) => [p.pseudo, p.open]), [["enorme", true], ["honnete", false]]);
+  const token = await login("vieux");
+  const old = envoi(1, null, 1, "0000-01-01");
+  assert.equal((await receiveReport(db, post(old, { Authorization: `Bearer ${token}` }))).status, 400);
+});
+
+test("signaux : jours consécutifs, levée durable puis nouvelle preuve", async () => {
+  await reset();
+  const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+  const token = await login("marathon");
+  await db.query("UPDATE machines SET created_at = now() - interval '10 days'");
+  let previous: string | null = null;
+  const send = async (seq: number, back: number) => {
+    const body = JSON.parse(envoi(seq, previous, 100 + seq, day(back)));
+    body.releves[0].hours = body.releves[0].hours.map(() => ({ human_messages: 1, assistant_messages: 1, active_minutes: 60 }));
+    const text = JSON.stringify(body);
+    previous = sha256(text);
+    assert.equal((await receiveReport(db, post(text, { Authorization: `Bearer ${token}` }))).status, 200);
+  };
+  await send(1, 4);
+  await send(2, 3);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await raised(), [], "deux jours ne suffisent pas");
+  await send(3, 2);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await raised(), ["marathon no_rest"]);
+  await db.query("UPDATE signals SET cleared_at = now()");
+  await send(4, 1);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await raised(), [], "la même série reste levée, et des cumuls en hausse ne signalent rien");
+
+  const copies = ["x", "y", "z"].map((x) => sha256(x).slice(0, 32));
+  const share = (r: any) => (r.fingerprints.new = copies);
+  await play("auteur", share);
+  await play("copieur", share);
+  await recompute(db, LIMITS);
+  await db.query("UPDATE signals SET cleared_at = now()");
+  await recompute(db, LIMITS);
+  assert.deepEqual(await raised(), [], "les mêmes copies restent levées");
+  const more = ["u", "v", "w", "t"].map((x) => sha256(x).slice(0, 32));
+  await play("auteur", (r) => (r.fingerprints.new = more));
+  await play("copieur", (r) => (r.fingerprints.new = more));
+  await recompute(db, LIMITS);
+  assert.deepEqual(await raised(), ["copieur shared_fingerprints"]);
+});
+
+// En dernier : il épuise le quota d'essais du processus.
+test("secret administrateur : dix échecs puis tout est refusé une minute", async () => {
+  const attempt = async (secret: string) => (await approve(db, approval("AAAA-BBBB", secret))).status;
+  assert.equal(await attempt(process.env.MAXXER_ADMIN_SECRET!), 404);
+  for (let i = 0; i < 10; i++) assert.equal(await attempt("mauvais"), 403);
+  assert.equal(await attempt(process.env.MAXXER_ADMIN_SECRET!), 403);
 });

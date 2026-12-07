@@ -32,27 +32,29 @@ const JOINED = `
     FROM machines WHERE pseudo IS NOT NULL GROUP BY pseudo
   )`;
 
-// Une installation reconnectée renvoie les mêmes jours : maximum, pas somme.
+// Une machine reconnectée ou réinstallée renvoie les mêmes jours : maximum, pas
+// somme. Les jours futurs sont ignorés.
 const DAYS = `${JOINED},
   per_model AS (
-    SELECT j.player, m.installation_id, d.day, d.tool, d.model,
+    SELECT j.player, m.os_fingerprint, d.day, d.tool, d.model,
            max(d.input_tokens + d.output_tokens + d.cache_write_tokens) AS tokens
     FROM machine_day_models d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since
+    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
     GROUP BY 1, 2, 3, 4, 5
   ),
   per_installation AS (
-    SELECT j.player, m.installation_id, d.day, d.tool,
+    SELECT j.player, m.os_fingerprint, d.day, d.tool,
            max(d.human_messages) AS messages, max(d.active_hours) AS active_hours,
            max(d.quick_gaps) AS quick_gaps, max(d.total_gaps) AS total_gaps
     FROM machine_days d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since
+    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
     GROUP BY 1, 2, 3, 4
   ),
   tokens AS (
-    SELECT player, day, tool, sum(tokens) AS tokens FROM per_model GROUP BY 1, 2, 3
+    -- Borne : un envoi absurde ne doit pas faire déborder le recalcul de tous.
+    SELECT player, day, tool, least(sum(tokens), 1000000000000000) AS tokens FROM per_model GROUP BY 1, 2, 3
   ),
   days AS (
     SELECT i.player, i.day, i.tool, coalesce(max(t.tokens), 0) AS tokens, sum(i.messages) AS messages,
@@ -86,7 +88,8 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
     `${insert} SELECT DISTINCT player, 'impossible_volume', day, true FROM scores WHERE raw_tokens > $1 ${once}`,
     [t.maxDailyTokens],
   );
-  // Le premier joueur à envoyer une empreinte en est réputé l'auteur.
+  // Le premier joueur à envoyer une empreinte en est réputé l'auteur. Après une
+  // levée, seules les copies reçues depuis comptent à nouveau.
   await tx.query(
     `WITH mine AS (
        SELECT m.pseudo AS player, f.fingerprint, min(f.seen_at) AS seen
@@ -94,12 +97,16 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
        WHERE m.pseudo IS NOT NULL GROUP BY 1, 2
      ),
      ranked AS (
-       SELECT player, row_number() OVER (PARTITION BY fingerprint ORDER BY seen, player) > 1 AS copied FROM mine
+       SELECT player, seen, row_number() OVER (PARTITION BY fingerprint ORDER BY seen, player) > 1 AS copied FROM mine
+     ),
+     fresh AS (
+       SELECT r.player, r.copied AND r.seen > coalesce(s.cleared_at, '-infinity') AS copied
+       FROM ranked r LEFT JOIN signals s ON s.player = r.player AND s.type = 'shared_fingerprints'
      )
      ${insert}
-     SELECT player, 'shared_fingerprints', '1970-01-01', true FROM ranked GROUP BY player
+     SELECT player, 'shared_fingerprints', '1970-01-01', true FROM fresh GROUP BY player
      HAVING count(*) FILTER (WHERE copied) >= $1 AND count(*) FILTER (WHERE copied) >= $2::numeric * count(*)
-     ${once}`,
+     ON CONFLICT (player, type, day) DO UPDATE SET cleared_at = NULL`,
     [t.sharedMinimum, t.sharedShare],
   );
   // `restDays` jours consécutifs, chacun actif au moins `restHours` heures.
@@ -110,7 +117,7 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
        SELECT player, day, day - (row_number() OVER (PARTITION BY player ORDER BY day))::integer AS run FROM long
      )
      ${insert}
-     SELECT player, 'no_rest', max(day), false FROM runs GROUP BY player, run HAVING count(*) >= $2 ${once}`,
+     SELECT player, 'no_rest', min(day), false FROM runs GROUP BY player, run HAVING count(*) >= $2 ${once}`,
     [t.restHours, t.restDays],
   );
   await tx.query(
