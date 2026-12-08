@@ -6,6 +6,13 @@ export interface Player {
   tokens: number;
   messages: number;
   open: boolean;
+  /** Points par outil, du plus gros au plus petit, sans les outils à zéro. */
+  tools: ToolPoints[];
+}
+
+export interface ToolPoints {
+  tool: string;
+  tokens: number;
 }
 
 export async function leaderboard(db: Db): Promise<Player[]> {
@@ -20,11 +27,22 @@ export async function leaderboard(db: Db): Promise<Player[]> {
     FROM scores s LEFT JOIN flagged f USING (player)
     GROUP BY s.player
     ORDER BY tokens DESC, s.player`);
+  const split = await db.query(`
+    SELECT player, tool, sum(piloted_tokens) AS tokens FROM scores
+    GROUP BY player, tool HAVING sum(piloted_tokens) > 0
+    ORDER BY tokens DESC, tool`);
+  const tools = new Map<string, ToolPoints[]>();
+  for (const r of split.rows) {
+    const list = tools.get(r.player) ?? [];
+    list.push({ tool: r.tool, tokens: Number(r.tokens) });
+    tools.set(r.player, list);
+  }
   return rows.map((r) => ({
     pseudo: r.player,
     tokens: Number(r.tokens),
     messages: Number(r.messages),
     open: r.open,
+    tools: tools.get(r.player) ?? [],
   }));
 }
 

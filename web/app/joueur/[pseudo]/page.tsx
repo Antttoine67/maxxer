@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { PlayerCard, format } from "../../../components/PlayerCard.tsx";
+import { PlayerCard, format, shares, toolName } from "../../../components/PlayerCard.tsx";
 import { division, leaderboard } from "../../../modules/boards.ts";
 import { db } from "../../../modules/db.ts";
 
@@ -29,6 +29,20 @@ export default async function PlayerPage({ params }: { params: Promise<{ pseudo:
             ? `Plus que ${format(above.tokens - player.tokens)} points pour passer devant ${above.pseudo}.`
             : "En tête du classement."}
       </p>
+      {player.tools.length > 0 && (
+        <table className="split">
+          <caption>D’où viennent les points</caption>
+          <tbody>
+            {shares(player.tools).map((t) => (
+              <tr key={t.tool}>
+                <th scope="row" className={`tool-${t.tool}`}>{toolName(t.tool)}</th>
+                <td>{format(t.tokens)}</td>
+                <td>{t.label}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <a className="cta" href="/#rejoindre">Obtenir ma carte</a>
     </main>
   );

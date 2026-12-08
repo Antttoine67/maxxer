@@ -38,6 +38,21 @@ h2 { font-size: 1.7rem; letter-spacing: -0.02em; margin: 4.5rem 0 1.25rem; text-
 .card dt { font-size: 0.75rem; color: #b6b2d6; }
 .card dd { margin: 0; font: 700 1.25rem var(--display), system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 
+/* Répartition par outil : toujours nommé, la couleur ne porte pas seule. */
+.tool-claude_code { --tool: #ff9671; }
+.tool-codex { --tool: #5fd4b1; }
+.tool-antigravity { --tool: #7fb4ff; }
+.tool-cursor { --tool: #e2a0f5; }
+.mix { margin-top: 0.7rem; }
+.toolbar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; }
+.toolbar span { background: var(--tool); flex-basis: 0; min-width: 3px; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; margin: 0.4rem 0 0; padding: 0; font-size: 0.75rem; color: #b6b2d6; }
+.legend li::before, .split th::before { content: ""; display: inline-block; width: 0.55em; height: 0.55em; margin-right: 0.35em; border-radius: 50%; background: var(--tool); }
+.split { margin: 0 auto 2rem; width: 100%; max-width: 20rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.split caption { color: var(--muted); font-size: 0.875rem; margin-bottom: 0.5rem; }
+.split th, .split td { padding: 0.45rem 0; border-top: 1px solid var(--line); text-align: right; font-weight: 400; }
+.split th { text-align: left; }
+
 .podium { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; align-items: center; margin-top: 3rem; }
 .podium > .card { grid-column: 2; }
 .step { display: block; transition: transform 0.2s; }

@@ -124,7 +124,9 @@ test("classement : après l'inscription seulement, sans compter deux fois", asyn
     assert.equal((await receiveReport(db, post(envoi(2, sha256(old), 100, today), auth))).status, 200);
   }
   await recompute(db, LIMITS);
-  assert.deepEqual(await leaderboard(db), [{ pseudo: "kevin", tokens: 102, messages: 1, open: false }]);
+  assert.deepEqual(await leaderboard(db), [
+    { pseudo: "kevin", tokens: 102, messages: 1, open: false, tools: [{ tool: "claude_code", tokens: 102 }] },
+  ]);
   assert.equal(division(0, 1), "Diamant");
   assert.equal(division(99, 100), "Bronze");
 });
