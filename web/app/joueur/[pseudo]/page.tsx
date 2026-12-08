@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { PlayerCard, format, shares, toolName } from "../../../components/PlayerCard.tsx";
+import { Terminal } from "../../../components/Terminal.tsx";
 import { division, leaderboard } from "../../../modules/boards.ts";
 import { db } from "../../../modules/db.ts";
 
@@ -43,7 +44,15 @@ export default async function PlayerPage({ params }: { params: Promise<{ pseudo:
           </tbody>
         </table>
       )}
-      <a className="cta" href="/#rejoindre">Obtenir ma carte</a>
+      <Terminal title="défi">
+        <span className="n">
+          {player.pseudo} est {player.open ? "en Open" : `${division(index, players.length)} #${index + 1}`}
+        </span>
+        {"\n"}Tu penses faire mieux ?{"\n"}
+        <span className="s">$</span> maxxer login{"\n"}
+        <span className="s">$</span> maxxer sync
+      </Terminal>
+      <a className="cta" href="/#rejoindre">Bats {player.pseudo}</a>
     </main>
   );
 }

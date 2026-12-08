@@ -1,8 +1,4 @@
-import { Bricolage_Grotesque, Instrument_Sans } from "next/font/google";
 import "./globals.css";
-
-const display = Bricolage_Grotesque({ subsets: ["latin"], variable: "--display" });
-const text = Instrument_Sans({ subsets: ["latin"], variable: "--text" });
 
 export const metadata = {
   title: "maxxer : ta carte de pilote d’IA",
@@ -11,18 +7,25 @@ export const metadata = {
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="fr" className={`${display.variable} ${text.variable}`}>
+    <html lang="fr">
       <body>
-        <div className="page">
-          <header>
-            <a className="logo" href="/">maxxer</a>
+        <header className="hud">
+          <div className="wrap">
+            <a className="logo" href="/">
+              MAXX<b>ER</b> // S0
+            </a>
+            <span className="live">
+              <i />
+              LIVE
+            </span>
             <nav>
               <a href="/#classement">Classement</a>
+              <a href="/#formes">Formes</a>
               <a href="/#rejoindre">Obtenir ma carte</a>
             </nav>
-          </header>
-          {children}
-        </div>
+          </div>
+        </header>
+        <div className="wrap page">{children}</div>
       </body>
     </html>
   );

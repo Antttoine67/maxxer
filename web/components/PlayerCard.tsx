@@ -1,5 +1,6 @@
 import type { ToolPoints } from "../modules/boards.ts";
 import { Companion, type Division } from "./Companion.tsx";
+import { Holo } from "./Holo.tsx";
 
 const compact = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
 export const format = (n: number) => compact.format(n);
@@ -41,16 +42,19 @@ export function PlayerCard(props: {
 }) {
   const { pseudo, division, rank, tokens, messages, tools = [] } = props;
   return (
-    <article className={`card ${division}`}>
+    <Holo className={`card ${division}`}>
       <div className="face">
         <div className="card-top">
-          <span>{division}</span>
-          {rank !== undefined && <span className="rank">{rank === 1 ? "1er" : `${rank}e`}</span>}
+          <span>{rank === undefined ? "Non classé" : `Carte #${String(rank).padStart(3, "0")}`}</span>
+          <span className="tier-name">
+            ◆ {division}
+            {rank !== undefined && ` #${rank}`}
+          </span>
         </div>
+        <h3>{pseudo}</h3>
         <div className="art">
           <Companion division={division} />
         </div>
-        <h3>{pseudo}</h3>
         <dl>
           <div>
             <dt>Score</dt>
@@ -74,6 +78,6 @@ export function PlayerCard(props: {
           </div>
         )}
       </div>
-    </article>
+    </Holo>
   );
 }
