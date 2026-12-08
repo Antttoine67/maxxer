@@ -16,7 +16,8 @@ export default async function Home() {
       <section className="hero">
         <h1>Montre comment tu pilotes ton IA</h1>
         <p className="lead">
-          Chaque jour où tu codes avec Claude Code fait grimper ta carte. Ton faucon évolue avec elle.
+          Chaque jour où tu codes avec Claude Code, Codex, Antigravity ou Cursor fait grimper ta carte. Ton faucon évolue
+          avec elle.
         </p>
         <a className="cta" href="#rejoindre">Obtenir ma carte</a>
       </section>
@@ -97,10 +98,16 @@ export default async function Home() {
         <p className="lead">Pour l’instant sur invitation, avec le programme compilé depuis le code source.</p>
         <pre>
           {`export MAXXER_API_URL=https://adresse-du-site
+maxxer cursor on # seulement si tu utilises Cursor
 maxxer inspect   # voir exactement ce qui partirait
 maxxer login     # connecter ta machine
 maxxer sync      # envoyer`}
         </pre>
+        <p className="note">
+          Codex, Antigravity et Cursor sont expérimentaux : leurs chiffres n’ont pas encore été vérifiés sur de vrais
+          comptes. Cursor est désactivé par défaut, car il faut lire ton jeton de session ; il n’est envoyé qu’à
+          cursor.com, jamais à maxxer.
+        </p>
         <p className="note">
           Jamais de prompts, de réponses, de code, de chemins ni d’adresses e-mail : seulement des compteurs, des noms de
           modèles et des empreintes illisibles. Score : chaque message que tu écris débloque{" "}

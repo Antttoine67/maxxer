@@ -6,7 +6,7 @@ const text = Instrument_Sans({ subsets: ["latin"], variable: "--text" });
 
 export const metadata = {
   title: "maxxer : ta carte de pilote d’IA",
-  description: "Compare ton usage de Claude Code. Seuls des chiffres quittent ta machine.",
+  description: "Compare ton usage de l’IA pour coder. Seuls des chiffres quittent ta machine.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
