@@ -55,9 +55,9 @@
           "type": "string",
           "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
         },
-        "tool": { "enum": ["claude_code", "codex"] },
+        "tool": { "enum": ["claude_code", "codex", "antigravity", "cursor"] },
         "tool_versions": {
-          "description": "Versions de l'outil vues ce jour-là (Claude Code `version`, Codex `cli_version`).",
+          "description": "Versions de l'outil vues ce jour-là (Claude Code `version`, Codex `cli_version` ; vide pour Antigravity et Cursor).",
           "type": "array",
           "maxItems": 16,
           "uniqueItems": true,
@@ -128,7 +128,7 @@
           }
         },
         "fingerprints": {
-          "description": "Empreintes des réponses nouvelles depuis l'envoi précédent, pour la dédup entre machines (AD-3). Claude : SHA-256(\"maxxer:v1:claude_code:\" + message.id + \":\" + requestId). Codex : SHA-256(\"maxxer:v1:codex:\" + session_id + \":\" + cumul total_token_usage.total de l'événement). Tronquées aux 128 premiers bits, en hex minuscule, triées.",
+          "description": "Empreintes des réponses nouvelles depuis l'envoi précédent, pour la dédup entre machines (AD-3). Claude : SHA-256(\"maxxer:v1:claude_code:\" + message.id + \":\" + requestId). Codex : SHA-256(\"maxxer:v1:codex:\" + session_id + \":\" + cumul total_token_usage.total de l'événement). Antigravity : SHA-256(\"maxxer:v1:antigravity:\" + responseId). Cursor : SHA-256(\"maxxer:v1:cursor:\" + usageEventId). Tronquées aux 128 premiers bits, en hex minuscule, triées.",
           "type": "object",
           "additionalProperties": false,
           "required": ["algo", "new"],
@@ -158,7 +158,7 @@
           ]
         },
         "rate_limits": {
-          "description": "Codex seulement : dernier instantané rate_limits du jour, pour le recoupement tokens ↔ used_percent. null pour Claude Code ou si absent.",
+          "description": "Codex seulement : dernier instantané rate_limits du jour, pour le recoupement tokens ↔ used_percent. null pour les autres outils ou si absent.",
           "oneOf": [
             { "type": "null" },
             {
@@ -175,7 +175,7 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "tool": { "const": "claude_code" } } },
+          "if": { "properties": { "tool": { "enum": ["claude_code", "antigravity", "cursor"] } } },
           "then": { "properties": { "rate_limits": { "type": "null" } } }
         }
       ]

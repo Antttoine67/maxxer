@@ -4,22 +4,19 @@
 //! illisible comptée dans `parser.lines_skipped`. Les règles de comptage sont
 //! celles du plan de la story 1.1 (Design Notes).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use releve::{
-    Empreinte128, Jour, MAX_MODELES, MAX_TOKENS, Modele, Outil, Plan, PlanSource, PlanValeur,
-    Releve, Semver, UsageModele, trier_versions,
-};
+use releve::{Empreinte128, Modele, Outil, Plan, PlanSource, PlanValeur, Releve, Semver};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
-/// Jour UTC (année, mois, jour), clé de regroupement interne.
-type JourCle = (i32, u8, u8);
+use crate::commun::{
+    Humain, Instant, JourCle, Reponse, Sante, Usage, assembler, dossier_personnel, dossiers_de,
+    lister,
+};
 
 /// Version du parser Claude Code (`parser.version`).
 pub const PARSER_VERSION: u32 = 1;
@@ -38,15 +35,7 @@ impl Emplacements {
     /// `$CLAUDE_CONFIG_DIR` s'il est défini, sinon `~/.claude` et
     /// `~/.config/claude`.
     pub fn par_defaut() -> Self {
-        if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-            // Plusieurs dossiers possibles, séparés par des virgules.
-            let dossiers: Vec<PathBuf> = dir
-                .to_string_lossy()
-                .split(',')
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .map(PathBuf::from)
-                .collect();
+        if let Some(dossiers) = dossiers_de("CLAUDE_CONFIG_DIR") {
             return Emplacements {
                 projets: dossiers.iter().map(|d| d.join("projects")).collect(),
                 config: dossiers
@@ -73,13 +62,6 @@ impl Emplacements {
     }
 }
 
-fn dossier_personnel() -> Option<PathBuf> {
-    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
-
 /// Empreinte Claude Code : 128 premiers bits de
 /// SHA-256("maxxer:v1:claude_code:" + message.id + ":" + requestId) (AD-17).
 pub fn empreinte(message_id: &str, request_id: &str) -> Empreinte128 {
@@ -100,7 +82,11 @@ pub fn empreinte(message_id: &str, request_id: &str) -> Empreinte128 {
 pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
     let mut fichiers = Vec::new();
     for racine in &emplacements.projets {
-        lister_jsonl(racine, &mut fichiers)?;
+        lister(
+            racine,
+            &|c| c.extension().is_some_and(|e| e == "jsonl"),
+            &mut fichiers,
+        )?;
     }
     fichiers.sort();
     fichiers.dedup();
@@ -115,29 +101,6 @@ pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
     }
     let plan = emplacements.config.as_deref().and_then(lire_plan);
     Ok(agg.releves(plan))
-}
-
-fn lister_jsonl(dossier: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    let entrees = match fs::read_dir(dossier) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for entree in entrees {
-        let entree = entree?;
-        let type_ = match entree.file_type() {
-            Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        let chemin = entree.path();
-        if type_.is_dir() {
-            lister_jsonl(&chemin, out)?;
-        } else if type_.is_file() && chemin.extension().is_some_and(|e| e == "jsonl") {
-            out.push(chemin);
-        }
-    }
-    Ok(())
 }
 
 /// `oauthAccount.organizationRateLimitTier` seulement ; rien d'autre n'est lu.
@@ -158,96 +121,31 @@ fn lire_plan(config: &Path) -> Option<Plan> {
 // Agrégation
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
-struct Instant {
-    jour: JourCle,
-    heure: u8,
-    minute: u8,
-    unix: i64,
-}
-
 fn instant(v: &Value) -> Option<Instant> {
-    let t = OffsetDateTime::parse(v.get("timestamp")?.as_str()?, &Rfc3339)
-        .ok()?
-        .to_offset(time::UtcOffset::UTC);
-    Some(Instant {
-        jour: (t.year(), t.month() as u8, t.day()),
-        heure: t.hour(),
-        minute: t.minute(),
-        unix: t.unix_timestamp(),
-    })
+    Instant::de_rfc3339(v.get("timestamp")?.as_str()?)
 }
 
-fn jour_de(j: JourCle) -> Option<Jour> {
-    Jour::try_from(format!("{:04}-{:02}-{:02}", j.0, j.1, j.2)).ok()
-}
-
-#[derive(Default, Clone, Copy)]
-struct Usage {
-    input: u64,
-    output: u64,
-    cache_read: u64,
-    cache_write: u64,
-    reasoning: u64,
-}
-
-impl Usage {
-    fn de(usage: Option<&Value>) -> Self {
-        let n = |chemin: &[&str]| -> u64 {
-            let mut v = match usage {
-                Some(v) => v,
+fn usage_de(usage: Option<&Value>) -> Usage {
+    let n = |chemin: &[&str]| -> u64 {
+        let mut v = match usage {
+            Some(v) => v,
+            None => return 0,
+        };
+        for c in chemin {
+            v = match v.get(c) {
+                Some(x) => x,
                 None => return 0,
             };
-            for c in chemin {
-                v = match v.get(c) {
-                    Some(x) => x,
-                    None => return 0,
-                };
-            }
-            v.as_u64().unwrap_or(0)
-        };
-        Usage {
-            input: n(&["input_tokens"]),
-            output: n(&["output_tokens"]),
-            cache_read: n(&["cache_read_input_tokens"]),
-            cache_write: n(&["cache_creation_input_tokens"]),
-            reasoning: n(&["output_tokens_details", "thinking_tokens"]),
         }
+        v.as_u64().unwrap_or(0)
+    };
+    Usage {
+        input: n(&["input_tokens"]),
+        output: n(&["output_tokens"]),
+        cache_read: n(&["cache_read_input_tokens"]),
+        cache_write: n(&["cache_creation_input_tokens"]),
+        reasoning: n(&["output_tokens_details", "thinking_tokens"]),
     }
-
-    fn max(self, o: Usage) -> Usage {
-        Usage {
-            input: self.input.max(o.input),
-            output: self.output.max(o.output),
-            cache_read: self.cache_read.max(o.cache_read),
-            cache_write: self.cache_write.max(o.cache_write),
-            reasoning: self.reasoning.max(o.reasoning),
-        }
-    }
-}
-
-struct Reponse {
-    jour: JourCle,
-    heure: Option<u8>,
-    unix: i64,
-    modele: Modele,
-    usage: Usage,
-    sous_agent: bool,
-    empreinte: Option<Empreinte128>,
-}
-
-struct Humain {
-    jour: JourCle,
-    instant: Option<Instant>,
-    session: String,
-}
-
-#[derive(Default)]
-struct SanteJour {
-    fichiers: u32,
-    lignes_lues: u32,
-    lignes_ignorees: u32,
-    versions: BTreeSet<Semver>,
 }
 
 #[derive(Default)]
@@ -258,7 +156,7 @@ struct Agregat {
     reponses_sans_cle: Vec<Reponse>,
     humains: Vec<Humain>,
     humains_vus: HashSet<String>,
-    sante: BTreeMap<JourCle, SanteJour>,
+    sante: Sante,
 }
 
 enum Ligne {
@@ -305,13 +203,8 @@ impl Agregat {
                 _ => None,
             })
             .collect();
-        let jour_fichier = fs::metadata(chemin)
-            .and_then(|m| m.modified())
-            .ok()
-            .map(|t| {
-                let t = OffsetDateTime::from(t);
-                (t.year(), t.month() as u8, t.day())
-            })
+        let jour_fichier = Instant::du_fichier(chemin)
+            .map(|i| i.jour)
             .unwrap_or((1970, 1, 1));
         let premier = propres.iter().flatten().next().map(|i| i.jour);
         let mut courant = premier.unwrap_or(jour_fichier);
@@ -376,7 +269,7 @@ impl Agregat {
                 let Ok(modele) = Modele::try_from(modele) else {
                     return false;
                 };
-                let usage = Usage::de(message.and_then(|m| m.get("usage")));
+                let usage = usage_de(message.and_then(|m| m.get("usage")));
                 let id = message.and_then(|m| m.get("id")).and_then(Value::as_str);
                 let req = v.get("requestId").and_then(Value::as_str);
                 let reponse = Reponse {
@@ -443,105 +336,21 @@ impl Agregat {
     }
 
     fn releves(self, plan: Option<Plan>) -> Vec<Releve> {
-        let mut par_jour: BTreeMap<JourCle, Releve> = BTreeMap::new();
-        let nouveau = |j: JourCle, par_jour: &mut BTreeMap<_, Releve>| {
-            if !par_jour.contains_key(&j)
-                && let Some(jour) = jour_de(j)
-            {
-                par_jour.insert(j, Releve::vide(jour, Outil::ClaudeCode, PARSER_VERSION));
-            }
-        };
-
-        for (j, s) in &self.sante {
-            nouveau(*j, &mut par_jour);
-            if let Some(r) = par_jour.get_mut(j) {
-                r.parser.files_read = s.fichiers;
-                r.parser.lines_parsed = s.lignes_lues;
-                r.parser.lines_skipped = s.lignes_ignorees;
-                r.tool_versions = trier_versions(s.versions.iter().cloned().collect());
-            }
-        }
-
-        let mut modeles: BTreeMap<JourCle, BTreeMap<Modele, UsageModele>> = BTreeMap::new();
-        let mut empreintes: BTreeMap<JourCle, BTreeSet<Empreinte128>> = BTreeMap::new();
-        for rep in self.reponses.into_values().chain(self.reponses_sans_cle) {
-            nouveau(rep.jour, &mut par_jour);
-            let Some(r) = par_jour.get_mut(&rep.jour) else {
-                continue;
-            };
-            r.assistant_messages = r.assistant_messages.saturating_add(1);
-            if rep.sous_agent {
-                r.subagent_messages = r.subagent_messages.saturating_add(1);
-            }
-            if let Some(h) = rep.heure {
-                let h = &mut r.hours[h as usize];
-                h.assistant_messages = h.assistant_messages.saturating_add(1);
-            }
-            let m = modeles
-                .entry(rep.jour)
-                .or_default()
-                .entry(rep.modele.clone())
-                .or_insert_with(|| UsageModele {
-                    model: rep.modele,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    cache_read_tokens: 0,
-                    cache_write_tokens: 0,
-                    reasoning_tokens: 0,
-                    assistant_messages: 0,
-                });
-            let ajoute = |a: u64, b: u64| a.saturating_add(b).min(MAX_TOKENS);
-            m.input_tokens = ajoute(m.input_tokens, rep.usage.input);
-            m.output_tokens = ajoute(m.output_tokens, rep.usage.output);
-            m.cache_read_tokens = ajoute(m.cache_read_tokens, rep.usage.cache_read);
-            m.cache_write_tokens = ajoute(m.cache_write_tokens, rep.usage.cache_write);
-            m.reasoning_tokens = ajoute(m.reasoning_tokens, rep.usage.reasoning);
-            m.assistant_messages = m.assistant_messages.saturating_add(1);
-            if let Some(e) = rep.empreinte {
-                empreintes.entry(rep.jour).or_default().insert(e);
-            }
-        }
-
-        // Rythme humain : compteurs, minutes actives, écarts par session.
-        let mut minutes: HashSet<(JourCle, u8, u8)> = HashSet::new();
-        let mut sessions: BTreeMap<(JourCle, &str), Vec<i64>> = BTreeMap::new();
-        for h in &self.humains {
-            nouveau(h.jour, &mut par_jour);
-            let Some(r) = par_jour.get_mut(&h.jour) else {
-                continue;
-            };
-            r.human_messages = r.human_messages.saturating_add(1);
-            if let Some(i) = h.instant {
-                let heure = &mut r.hours[i.heure as usize];
-                heure.human_messages = heure.human_messages.saturating_add(1);
-                if minutes.insert((h.jour, i.heure, i.minute)) {
-                    heure.active_minutes = heure.active_minutes.saturating_add(1).min(60);
-                }
-                sessions
-                    .entry((h.jour, h.session.as_str()))
-                    .or_default()
-                    .push(i.unix);
-            }
-        }
-        for ((jour, _), mut instants) in sessions {
-            instants.sort_unstable();
-            if let Some(r) = par_jour.get_mut(&jour) {
-                for paire in instants.windows(2) {
-                    r.human_gaps.ajouter(paire[1] - paire[0]);
-                }
-            }
-        }
-
-        for (j, r) in par_jour.iter_mut() {
-            if let Some(m) = modeles.remove(j) {
-                r.models = m.into_values().take(MAX_MODELES).collect();
-            }
-            if let Some(e) = empreintes.remove(j) {
-                r.fingerprints.new = e.into_iter().collect();
-            }
-            r.plan = plan.clone();
-        }
-        par_jour.into_values().collect()
+        let reponses = self.reponses.into_values().chain(self.reponses_sans_cle);
+        let par_jour = assembler(
+            Outil::ClaudeCode,
+            PARSER_VERSION,
+            &self.sante,
+            reponses,
+            &self.humains,
+        );
+        par_jour
+            .into_values()
+            .map(|mut r| {
+                r.plan = plan.clone();
+                r
+            })
+            .collect()
     }
 }
 

@@ -36,7 +36,9 @@ const JOINED = `
 // somme. Les jours futurs sont ignorés.
 const DAYS = `${JOINED},
   per_model AS (
-    SELECT j.player, m.os_fingerprint, d.day, d.tool, d.model,
+    -- L'usage Cursor vient du compte, pas de la machine : jamais sommé.
+    SELECT j.player, CASE WHEN d.tool = 'cursor' THEN '' ELSE m.os_fingerprint END AS os_fingerprint,
+           d.day, d.tool, d.model,
            max(d.input_tokens + d.output_tokens + d.cache_write_tokens) AS tokens
     FROM machine_day_models d JOIN machines m ON m.id = d.machine_id
     JOIN joined j ON j.player = m.pseudo AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1

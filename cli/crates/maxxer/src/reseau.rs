@@ -80,6 +80,56 @@ impl Serveur {
     }
 }
 
+/// cursor.com, pour l'option Cursor seulement. `MAXXER_CURSOR_URL` ne peut
+/// désigner que la machine elle-même (tests) : le jeton ne part pas ailleurs.
+pub struct Cursor {
+    base: String,
+    agent: ureq::Agent,
+}
+
+impl Cursor {
+    pub fn configure() -> Result<Cursor, String> {
+        let mut config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            // Une redirection ne doit pas emporter le jeton ailleurs.
+            .max_redirects(0)
+            .user_agent(concat!("maxxer/", env!("CARGO_PKG_VERSION")))
+            .timeout_global(Some(Duration::from_secs(30)));
+        let base = match std::env::var("MAXXER_CURSOR_URL") {
+            Ok(u) if !u.is_empty() => {
+                if !boucle_locale(&u) {
+                    return Err("MAXXER_CURSOR_URL ne peut désigner que cette machine".into());
+                }
+                config = config.proxy(None);
+                u.trim_end_matches('/').to_owned()
+            }
+            _ => "https://cursor.com".to_owned(),
+        };
+        let agent = config.build().into();
+        Ok(Cursor { base, agent })
+    }
+
+    /// Une page d'événements d'usage. L'erreur ne cite pas le jeton.
+    pub fn usage(&self, session: &str, corps: &[u8]) -> Result<Reponse, String> {
+        let injoignable = |_| "cursor.com injoignable".to_owned();
+        let mut reponse = self
+            .agent
+            .post(format!(
+                "{}/api/dashboard/get-filtered-usage-events",
+                self.base
+            ))
+            .header("Content-Type", "application/json")
+            // Exigé par le contrôle d'origine de cette route.
+            .header("Origin", "https://cursor.com")
+            .header("Cookie", format!("WorkosCursorSessionToken={session}"))
+            .send(corps)
+            .map_err(injoignable)?;
+        let statut = reponse.status().as_u16();
+        let corps = reponse.body_mut().read_to_vec().map_err(injoignable)?;
+        Ok(Reponse { statut, corps })
+    }
+}
+
 /// Corps JSON d'une réponse ; `null` s'il est illisible.
 pub fn json(corps: &[u8]) -> Value {
     serde_json::from_slice(corps).unwrap_or(Value::Null)

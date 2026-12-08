@@ -16,3 +16,9 @@
 - source_plan: `epic-ingestion-et-score` (revue du 2026-12-07)
   summary: Sans `MAXXER_SIGNALS`, le serveur démarre quand même sans contrôle anti-triche.
   evidence: Simple avertissement dans `instrumentation.ts`.
+- source_plan: `story-codex-compte-aussi` (2026-12-08)
+  summary: Parsers Codex et Antigravity jamais essayés sur une vraie installation.
+  evidence: Aucun des deux n'est installé sur la machine. À vérifier : totaux Codex (critère 6), messages humains en historique paginé, type d'étape 14 d'Antigravity (supposé saisie humaine), format `.db` non publié par Google.
+- source_plan: `story-codex-compte-aussi` (2026-12-08)
+  summary: Cursor (option `maxxer cursor on`) jamais essayé sur un vrai compte.
+  evidence: Choix du créateur le 2026-12-08 : lire le jeton de session et appeler l'API non documentée de cursor.com, en dérogation à la lecture locale seule. À vérifier : acceptation par le filtre anti-robots de cursor.com, format des réponses, repérage des messages humains dans `state.vscdb`, conditions d'utilisation de Cursor avant ouverture au public.

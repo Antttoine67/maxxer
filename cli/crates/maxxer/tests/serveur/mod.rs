@@ -9,6 +9,8 @@ use std::thread;
 pub struct Requete {
     pub route: String,
     pub autorisation: Option<String>,
+    #[allow(dead_code)]
+    pub cookie: Option<String>,
     pub corps: Vec<u8>,
 }
 
@@ -35,7 +37,7 @@ impl Serveur {
                     continue;
                 }
                 let route = ligne.split(' ').nth(1).unwrap_or("").to_owned();
-                let (mut taille, mut autorisation) = (0, None);
+                let (mut taille, mut autorisation, mut cookie) = (0, None, None);
                 loop {
                     let mut entete = String::new();
                     if lecteur.read_line(&mut entete).is_err() || entete.trim().is_empty() {
@@ -46,6 +48,8 @@ impl Serveur {
                             taille = valeur.parse().unwrap_or(0);
                         } else if nom.eq_ignore_ascii_case("authorization") {
                             autorisation = Some(valeur.to_owned());
+                        } else if nom.eq_ignore_ascii_case("cookie") {
+                            cookie = Some(valeur.to_owned());
                         }
                     }
                 }
@@ -56,6 +60,7 @@ impl Serveur {
                 let requete = Requete {
                     route,
                     autorisation,
+                    cookie,
                     corps,
                 };
                 let reponse = repondre(&requete);

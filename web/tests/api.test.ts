@@ -18,8 +18,8 @@ const post = (body: string, headers: Record<string, string> = {}) =>
 const approval = (user_code: string, secret: string, pseudo = "kevin") =>
   post(new URLSearchParams({ user_code, secret, pseudo }).toString());
 
-async function login(pseudo = "kevin"): Promise<string> {
-  const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: "a".repeat(64) };
+async function login(pseudo = "kevin", os = "a"): Promise<string> {
+  const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: os.repeat(64) };
   const code = await (await deviceCode(db, post(JSON.stringify(demand)))).json();
   const ask = () => deviceToken(db, post(JSON.stringify({ device_code: code.device_code })));
   assert.equal((await (await ask()).json()).error, "authorization_pending");
@@ -101,8 +101,8 @@ const LIMITS: Thresholds = {
 const today = new Date().toISOString().slice(0, 10);
 
 /** Un envoi d'un seul relevé, modifiable avant sérialisation. */
-async function play(pseudo: string, change: (releve: any) => void = () => {}) {
-  const token = await login(pseudo);
+async function play(pseudo: string, change: (releve: any) => void = () => {}, os = "a") {
+  const token = await login(pseudo, os);
   const body = JSON.parse(envoi(1, null, 100, today));
   body.releves[0].fingerprints.new = [sha256(pseudo).slice(0, 32)];
   change(body.releves[0]);
@@ -127,6 +127,20 @@ test("classement : après l'inscription seulement, sans compter deux fois", asyn
   assert.deepEqual(await leaderboard(db), [{ pseudo: "kevin", tokens: 102, messages: 1, open: false }]);
   assert.equal(division(0, 1), "Diamant");
   assert.equal(division(99, 100), "Bronze");
+});
+
+test("score : l'usage Cursor vu par deux machines compte une fois", async () => {
+  await reset();
+  for (const os of ["a", "b"]) {
+    await play("deux", (r) => (r.tool = "cursor"), os);
+    await play("claude", () => {}, os);
+  }
+  await recompute(db, LIMITS);
+  const { rows } = await db.query("SELECT player, tool, raw_tokens FROM scores ORDER BY player");
+  assert.deepEqual(
+    rows.map((r) => [r.player, r.tool, Number(r.raw_tokens)]),
+    [["claude", "claude_code", 204], ["deux", "cursor", 102]],
+  );
 });
 
 test("score : un agent laissé seul rapporte moins", async () => {

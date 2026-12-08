@@ -37,6 +37,9 @@ pub fn maxxer(claude: &Path, donnees: &Path, url: Option<&str>, args: &[&str]) -
     let mut c = Command::new(env!("CARGO_BIN_EXE_maxxer"));
     c.args(args)
         .env("CLAUDE_CONFIG_DIR", claude)
+        .env("MAXXER_CURSOR_DIR", claude.join("sans-cursor"))
+        .env("CODEX_HOME", claude.join("sans-codex"))
+        .env("GEMINI_CLI_HOME", claude.join("sans-gemini"))
         .env("MAXXER_DATA_DIR", donnees)
         .env("MAXXER_TOKEN_STORE", "file")
         .env_remove("MAXXER_API_URL");

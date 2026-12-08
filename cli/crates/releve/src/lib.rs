@@ -271,6 +271,8 @@ octets_hex!(
 pub enum Outil {
     ClaudeCode,
     Codex,
+    Antigravity,
+    Cursor,
 }
 
 impl Outil {
@@ -278,6 +280,8 @@ impl Outil {
         match self {
             Outil::ClaudeCode => "claude_code",
             Outil::Codex => "codex",
+            Outil::Antigravity => "antigravity",
+            Outil::Cursor => "cursor",
         }
     }
 }

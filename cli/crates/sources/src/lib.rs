@@ -3,4 +3,8 @@
 //! conversation ne sort de ce crate : seuls des compteurs, des identifiants de
 //! modèle validés et des empreintes hachées en sortent (INV-1).
 
+pub mod antigravity;
 pub mod claude_code;
+pub mod codex;
+mod commun;
+pub mod cursor;
