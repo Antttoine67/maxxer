@@ -11,6 +11,7 @@ mod faux_serveur;
 mod file;
 mod jeton;
 mod login;
+mod planification;
 mod reseau;
 
 use std::io::Write;
@@ -54,6 +55,19 @@ enum Commande {
         #[arg(value_parser = ["on", "off"])]
         etat: String,
     },
+    /// Synchro automatique : tâche horaire et hook Claude Code.
+    Schedule {
+        /// `install` demande ton accord pour chacun ; `remove` retire tout.
+        #[arg(value_parser = ["install", "remove"])]
+        action: String,
+    },
+    /// Utilisée par la tâche horaire et le hook.
+    #[command(hide = true)]
+    Planifie {
+        #[arg(long)]
+        detache: bool,
+        dossier: PathBuf,
+    },
     /// Connecte cette machine à ton compte.
     Login,
     /// Envoie les relevés nouveaux, dans l'ordre.
@@ -85,6 +99,10 @@ fn outil(s: &str) -> Result<Outil, String> {
 
 fn main() -> ExitCode {
     let resultat = match Cli::parse().commande {
+        Commande::Planifie { detache, dossier } => {
+            return planification::lancer(&dossier, detache);
+        }
+        Commande::Schedule { action } => planifier(&action),
         Commande::Inspect { day, tool } => inspect(day.as_ref(), tool),
         Commande::Cursor { etat } => option_cursor(&etat),
         Commande::Login => connexion(),
@@ -195,6 +213,18 @@ fn option_cursor(etat: &str) -> Result<(), String> {
         "Cursor activé : {nouveaux} événements téléchargés. maxxer sync les mettra à jour ; maxxer cursor off pour arrêter."
     );
     Ok(())
+}
+
+fn planifier(action: &str) -> Result<(), String> {
+    let dossier = dossier()?;
+    if action == "remove" {
+        return planification::retirer(&dossier);
+    }
+    Serveur::configure()?.ok_or(SANS_SERVEUR)?;
+    if jeton::Systeme::nouveau(&dossier).lire()?.is_none() {
+        return Err("lance d'abord maxxer login".to_owned());
+    }
+    planification::installer(&dossier)
 }
 
 const SANS_SERVEUR: &str = "serveur non configuré (MAXXER_API_URL) : rien n'est envoyé";

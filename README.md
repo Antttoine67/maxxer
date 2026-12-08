@@ -31,7 +31,7 @@ suppression de compte et la connexion GitHub.
 | `cli/` | Le code Rust (workspace Cargo). |
 | `cli/crates/releve/` | Types du contrat `releve.v1`, fusion et sérialisation. |
 | `cli/crates/sources/` | Lecture des données locales (Claude Code, Codex, Antigravity, Cursor), fixtures de test. |
-| `cli/crates/maxxer/` | Le binaire `maxxer` (commandes `inspect`, `login`, `sync`, `cursor`). |
+| `cli/crates/maxxer/` | Le binaire `maxxer` (commandes `inspect`, `login`, `sync`, `schedule`, `cursor`). |
 | `web/` | Serveur (Next.js) qui reçoit les envois. Voir `web/README.md`. |
 | `db/migrations/` | Schéma PostgreSQL. |
 | `contracts/` | Schéma JSON du relevé (`releve.v1.schema.json`), source de vérité partagée. |
@@ -51,4 +51,6 @@ cargo run -p maxxer -- inspect --tool codex   # claude_code, codex, antigravity 
 cargo run -p maxxer -- cursor on              # ou off
 cargo run -p maxxer -- login     # demande MAXXER_API_URL
 cargo run -p maxxer -- sync      # idem
+cargo run -p maxxer -- schedule install   # synchro toutes les heures et en fin de session Claude Code
+cargo run -p maxxer -- schedule remove
 ```
