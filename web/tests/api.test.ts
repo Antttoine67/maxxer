@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb } from "../modules/db.ts";
 import { receiveReport } from "../modules/ingest.ts";
-import { division, leaderboard } from "../modules/boards.ts";
+import { activity, division, leaderboard } from "../modules/boards.ts";
 import { reviewSignals } from "../modules/admin.ts";
 import { openSignals, recompute, type Thresholds } from "../modules/score.ts";
 import { approve, deviceCode, deviceToken, sha256 } from "../modules/players.ts";
@@ -143,6 +143,20 @@ test("score : l'usage Cursor vu par deux machines compte une fois", async () => 
     rows.map((r) => [r.player, r.tool, Number(r.raw_tokens)]),
     [["claude", "claude_code", 204], ["deux", "cursor", 102]],
   );
+});
+
+test("classement filtré par outil et par période, et activité du jour", async () => {
+  await reset();
+  await play("un");
+  await play("deux", (r) => (r.tool = "codex"));
+  await recompute(db, LIMITS);
+  const names = async (filter: { days?: number; tool?: string }) =>
+    (await leaderboard(db, filter)).map((p) => p.pseudo);
+  assert.deepEqual(await names({ tool: "codex" }), ["deux"]);
+  assert.deepEqual((await names({ days: 7 })).sort(), ["deux", "un"]);
+  assert.deepEqual(await names({ tool: "cursor" }), []);
+  const series = await activity(db, 3, "codex");
+  assert.deepEqual([...series], [["deux", [0, 0, 102]]]);
 });
 
 test("score : un agent laissé seul rapporte moins", async () => {

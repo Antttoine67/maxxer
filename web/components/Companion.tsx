@@ -4,11 +4,11 @@ import { DIVISIONS } from "../modules/boards.ts";
 export type Division = (typeof DIVISIONS)[number];
 
 const SKINS: Record<Division, { light: string; dark: string; level: number }> = {
-  Bronze: { light: "#d99a73", dark: "#9c5f3f", level: 0 },
-  Argent: { light: "#c3cbdd", dark: "#7b86a3", level: 1 },
-  Or: { light: "#e8c268", dark: "#a9802a", level: 2 },
-  Platine: { light: "#86d3c1", dark: "#3d8d7d", level: 3 },
-  Diamant: { light: "#a9a0ff", dark: "#5e53c9", level: 4 },
+  Bronze: { light: "#e8925c", dark: "#b35f2e", level: 0 },
+  Argent: { light: "#b9c3d9", dark: "#7f8bab", level: 1 },
+  Or: { light: "#ffc933", dark: "#d99400", level: 2 },
+  Platine: { light: "#35c9a5", dark: "#168a6f", level: 3 },
+  Diamant: { light: "#8f7bff", dark: "#5a3fe0", level: 4 },
 };
 
 // Plumes d'une aile gauche, de la plus haute à la plus basse.
@@ -39,7 +39,7 @@ export function Companion({ division }: { division: Division }) {
       {level >= 4 && (
         <g fill="none" stroke={light} strokeWidth="2">
           <polygon points="100,6 172,48 172,132 100,174 28,132 28,48" opacity="0.45" />
-          <polygon points="100,10 112,30 100,50 88,30" fill="#dff6ff" stroke="none" />
+          <polygon points="100,10 112,30 100,50 88,30" fill={light} stroke="none" />
         </g>
       )}
       <Half level={level} color={light} shade={dark} />

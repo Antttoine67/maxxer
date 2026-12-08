@@ -1,58 +1,83 @@
 import { notFound } from "next/navigation";
-import { PlayerCard, format, shares, toolName } from "../../../components/PlayerCard.tsx";
-import { Terminal } from "../../../components/Terminal.tsx";
-import { division, leaderboard } from "../../../modules/boards.ts";
+import { Companion } from "../../../components/Companion.tsx";
+import { Activity, format, points, shares } from "../../../components/stats.tsx";
+import { activity, division, leaderboard } from "../../../modules/boards.ts";
 import { db } from "../../../modules/db.ts";
 
 export const dynamic = "force-dynamic";
 
 export default async function PlayerPage({ params }: { params: Promise<{ pseudo: string }> }) {
   const { pseudo } = await params;
-  const all = await leaderboard(await db());
-  const found = all.find((p) => p.pseudo === pseudo);
-  if (!found) notFound();
-  // Les rangs et les divisions ne comptent que Ranked.
+  const base = await db();
+  const all = await leaderboard(base);
+  const player = all.find((p) => p.pseudo === pseudo);
+  if (!player) notFound();
+  // Les rangs et les divisions ne comptent que les joueurs classés.
   const players = all.filter((p) => !p.open);
-  const index = players.indexOf(found);
-  const player = found;
+  const index = players.indexOf(player);
   const above = players[index - 1];
+  const tier = player.open ? "Bronze" : division(index, players.length);
+  const days = (await activity(base, 30)).get(player.pseudo) ?? Array<number>(30).fill(0);
+
   return (
-    <main className="solo">
-      <PlayerCard
-        {...player}
-        rank={player.open ? undefined : index + 1}
-        division={player.open ? "Bronze" : division(index, players.length)}
-      />
+    <main className="player">
+      <a className="back" href="/#classement">Retour au classement</a>
+      <section className="identity">
+        <span className="falcon" style={{ viewTransitionName: `falcon-${player.pseudo}` }}>
+          <Companion division={tier} />
+        </span>
+        <div>
+          <h1>{player.pseudo}</h1>
+          <p>
+            {player.open ? "En vérification" : `${index === 0 ? "1er" : `${index + 1}e`} sur ${players.length}, ${tier}`}
+          </p>
+        </div>
+      </section>
+      <dl className="figures">
+        <div>
+          <dt>Points</dt>
+          <dd>{format(player.tokens)}</dd>
+        </div>
+        <div>
+          <dt>Messages écrits</dt>
+          <dd>{format(player.messages)}</dd>
+        </div>
+        <div>
+          <dt>Jours actifs sur 30</dt>
+          <dd>{days.filter((d) => d > 0).length}</dd>
+        </div>
+      </dl>
       <p className="goal">
         {player.open
-          ? "En Open : chiffres en attente de vérification."
+          ? "Ses chiffres attendent une vérification."
           : above
-            ? `Plus que ${format(above.tokens - player.tokens)} points pour passer devant ${above.pseudo}.`
-            : "En tête du classement."}
+            ? `Il manque ${points(above.tokens - player.tokens)} pour passer devant ${above.pseudo}.`
+            : "Personne devant."}
       </p>
+      <h2>Les 30 derniers jours</h2>
+      <Activity days={days} max={Math.max(1, ...days)} large />
       {player.tools.length > 0 && (
-        <table className="split">
-          <caption>D’où viennent les points</caption>
-          <tbody>
-            {shares(player.tools).map((t) => (
-              <tr key={t.tool}>
-                <th scope="row" className={`tool-${t.tool}`}>{toolName(t.tool)}</th>
-                <td>{format(t.tokens)}</td>
-                <td>{t.label}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <h2>D’où viennent les points</h2>
+          <table className="split">
+            <tbody>
+              {shares(player.tools).map((t) => (
+                <tr key={t.tool}>
+                  <th scope="row" className={`tool-${t.tool}`}>{t.name}</th>
+                  <td className="gauge">
+                    <span className={`tool-${t.tool}`} style={{ width: `${t.percent}%` }} />
+                  </td>
+                  <td>{format(t.tokens)}</td>
+                  <td>{t.label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
-      <Terminal title="défi">
-        <span className="n">
-          {player.pseudo} est {player.open ? "en Open" : `${division(index, players.length)} #${index + 1}`}
-        </span>
-        {"\n"}Tu penses faire mieux ?{"\n"}
-        <span className="s">$</span> maxxer login{"\n"}
-        <span className="s">$</span> maxxer sync
-      </Terminal>
-      <a className="cta" href="/#rejoindre">Bats {player.pseudo}</a>
+      <p className="actions">
+        <a className="button" href="/#fonctionnement">Essayer de passer devant</a>
+      </p>
     </main>
   );
 }

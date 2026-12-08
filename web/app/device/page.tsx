@@ -1,6 +1,6 @@
 export default function Device() {
   return (
-    <main>
+    <main className="form">
       <h1>Valider une machine</h1>
       <form method="post" action="/api/v1/device/approve">
         <label>

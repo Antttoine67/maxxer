@@ -1,182 +1,222 @@
-import { PlayerCard, format } from "../components/PlayerCard.tsx";
 import { Companion } from "../components/Companion.tsx";
-import { Terminal } from "../components/Terminal.tsx";
-import { DIVISIONS, division, leaderboard } from "../modules/boards.ts";
+import { Activity, TOOLS, ToolBar, format, points, shares } from "../components/stats.tsx";
+import { DIVISIONS, activity, division, leaderboard, type Player } from "../modules/boards.ts";
 import { db } from "../modules/db.ts";
 import { FORMULA } from "../modules/score.ts";
 
 export const dynamic = "force-dynamic";
 
-function SectionHead({ round, title, children }: { round: string; title: string; children?: React.ReactNode }) {
-  return (
-    <div className="sec-head">
-      <div>
-        <div className="round">{round}</div>
-        <h2 className="disp">{title}</h2>
-      </div>
-      {children && <p>{children}</p>}
-    </div>
-  );
+const PERIODS = [
+  { value: undefined, label: "Depuis le début" },
+  { value: 30, label: "30 jours" },
+  { value: 7, label: "7 jours" },
+];
+const SHARE_OF_PLAYERS = ["les 5 % du haut", "jusqu’au top 15 %", "jusqu’au top 35 %", "jusqu’au top 65 %", "les autres"];
+
+function href(days?: number, tool?: string) {
+  const query = new URLSearchParams();
+  if (days) query.set("periode", String(days));
+  if (tool) query.set("outil", tool);
+  return `/${query.size ? `?${query}` : ""}#classement`;
 }
 
-export default async function Home() {
-  const all = await leaderboard(await db());
-  const players = all.filter((p) => !p.open);
-  const open = all.filter((p) => p.open);
-  const podium = players.slice(0, 3);
+export default async function Home({ searchParams }: { searchParams: Promise<{ periode?: string; outil?: string }> }) {
+  const search = await searchParams;
+  // Seules les valeurs proposées sont retenues.
+  const days = PERIODS.find((p) => String(p.value) === search.periode)?.value;
+  const tool = search.outil && search.outil in TOOLS ? search.outil : undefined;
+
+  const base = await db();
+  const global = await leaderboard(base);
+  const shown = days || tool ? await leaderboard(base, { days, tool }) : global;
+  const series = await activity(base, 14, tool);
+  const max = Math.max(1, ...[...series.values()].flat());
+
+  // La division se gagne au classement général, quel que soit le filtre.
+  const ranked = global.filter((p) => !p.open);
+  const tier = (pseudo: string) => {
+    const index = ranked.findIndex((p) => p.pseudo === pseudo);
+    return index < 0 ? "Bronze" : division(index, ranked.length);
+  };
+  const players = shown.filter((p) => !p.open);
+  const open = shown.filter((p) => p.open);
+  const [leader, second] = players;
+  const quiet = Array<number>(14).fill(0);
+
+  const row = (p: Player, rank: number | null, above?: Player) => (
+    <li key={p.pseudo}>
+      <a href={`/joueur/${p.pseudo}`}>
+        <span className="rank">{rank ?? "–"}</span>
+        <span className="falcon" style={{ viewTransitionName: `falcon-${p.pseudo}` }}>
+          <Companion division={tier(p.pseudo)} />
+        </span>
+        <span className="who">
+          <strong>{p.pseudo}</strong>
+          <small>{tier(p.pseudo)}</small>
+        </span>
+        <span className="mix">
+          {p.tools.length > 0 && <ToolBar tools={p.tools} />}
+          <small>{shares(p.tools)[0]?.name}</small>
+        </span>
+        <span className="recent">
+          <Activity days={series.get(p.pseudo) ?? quiet} max={max} />
+        </span>
+        <span className="messages">
+          <strong>{format(p.messages)}</strong>
+          <small>messages</small>
+        </span>
+        <span className="score">
+          <strong>{format(p.tokens)}</strong>
+          <small>{above ? `à ${points(above.tokens - p.tokens)}` : "points"}</small>
+        </span>
+      </a>
+    </li>
+  );
+
   return (
     <main>
-      <section className="hero">
-        <div className="kicker">Saison 0 · le jeu où tricher ne sert à rien</div>
-        <h1 className="disp">
-          maxxer<span>Montre comment tu pilotes ton IA</span>
-        </h1>
-        <p className="goal">
-          Chaque jour où tu codes avec <b>Claude Code, Codex, Antigravity ou Cursor</b> fait grimper ta carte. Ton faucon
-          évolue avec elle.
-        </p>
-        <div className="duo">
-          <Terminal title="~/maxxer — maxxer inspect">
-            <span className="cm"># exactement ce qui partirait, rien de plus</span>
-            {"\n"}
-            <span className="s">$</span> maxxer inspect{"\n"}
-            {"{ "}
-            <span className="k">"tokens"</span>: <span className="n">…</span>,{"\n  "}
-            <span className="k">"messages"</span>: <span className="n">…</span>,{"\n  "}
-            <span className="k">"contenu_des_conversations"</span>: <span className="n">jamais</span>
-            {" }"}
-          </Terminal>
-          <div className="board">
-            <h4>Tableau des scores · le duel de tête</h4>
-            {players.length < 2 ? (
-              <p>Il faut deux joueurs pour un duel. Prends la place.</p>
-            ) : (
-              <>
-                <div className="versus">
-                  <a href={`/joueur/${players[0].pseudo}`}>
-                    <strong className="disp first">{format(players[0].tokens)}</strong>
-                    <span>{players[0].pseudo}</span>
-                  </a>
-                  <em className="disp">vs</em>
-                  <a href={`/joueur/${players[1].pseudo}`}>
-                    <strong className="disp second">{format(players[1].tokens)}</strong>
-                    <span>{players[1].pseudo}</span>
-                  </a>
-                </div>
-                <p>{format(players[0].tokens - players[1].tokens)} points les séparent.</p>
-              </>
-            )}
-          </div>
+      <section className="intro">
+        <h1>Qui pilote le mieux son IA ?</h1>
+        <div>
+          <p>Le classement des devs qui codent avec Claude Code, Codex, Antigravity ou Cursor.</p>
+          <p className="actions">
+            <a className="button" href="#fonctionnement">Rejoindre</a>
+            <a className="button quiet" href="#confidentialite">Voir ce qui est envoyé</a>
+          </p>
         </div>
-        <a className="cta" href="#rejoindre">Obtenir ma carte</a>
       </section>
 
-      <SectionHead round="Round 01 · Classement" title="Le podium">
-        Bouge la souris sur les cartes.
-      </SectionHead>
-      <section id="classement" className="podium" aria-label="Les trois premiers">
-        {podium.length === 0 ? (
-          <PlayerCard pseudo="Ta place est libre" division="Bronze" />
+      {leader && (
+        <section className="leader" aria-label="En tête">
+          <span className="falcon">
+            <Companion division={tier(leader.pseudo)} />
+          </span>
+          <div>
+            <p className="caption">En tête{tool ? ` sur ${TOOLS[tool]}` : ""}</p>
+            <h2>
+              <a href={`/joueur/${leader.pseudo}`}>{leader.pseudo}</a>
+            </h2>
+            <p className="total">{points(leader.tokens)}</p>
+            {second && <p className="caption">{points(leader.tokens - second.tokens)} d’avance sur {second.pseudo}</p>}
+          </div>
+          <div>
+            <p className="caption">14 derniers jours</p>
+            <Activity days={series.get(leader.pseudo) ?? quiet} max={Math.max(1, ...(series.get(leader.pseudo) ?? quiet))} large />
+            <ul className="legend">
+              {shares(leader.tools).map((t) => (
+                <li key={t.tool} className={`tool-${t.tool}`}>
+                  {t.name} <b>{t.label}</b>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      <section id="classement">
+        <h2>Classement</h2>
+        <div className="filters">
+          <nav aria-label="Période">
+            {PERIODS.map((p) => (
+              <a key={p.label} href={href(p.value, tool)} aria-current={p.value === days ? "true" : undefined}>
+                {p.label}
+              </a>
+            ))}
+          </nav>
+          <nav aria-label="Outil">
+            <a href={href(days)} aria-current={tool ? undefined : "true"}>Tous les outils</a>
+            {Object.entries(TOOLS).map(([key, name]) => (
+              <a key={key} href={href(days, key)} aria-current={tool === key ? "true" : undefined}>
+                {name}
+              </a>
+            ))}
+          </nav>
+        </div>
+        {players.length === 0 ? (
+          <p className="empty">
+            {days || tool ? "Personne sur cette sélection." : "Personne encore. La première place est libre."}{" "}
+            <a href={days || tool ? "/#classement" : "#fonctionnement"}>{days || tool ? "Tout afficher" : "La prendre"}</a>
+          </p>
         ) : (
-          podium.map((p, i) => (
-            <a key={p.pseudo} href={`/joueur/${p.pseudo}`} className={`step step-${i + 1}`}>
-              <PlayerCard {...p} rank={i + 1} division={division(i, players.length)} />
-            </a>
-          ))
+          <ol className="table">{players.slice(0, 100).map((p, i) => row(p, i + 1, players[i - 1]))}</ol>
+        )}
+        {open.length > 0 && (
+          <>
+            <h3>En vérification</h3>
+            <p className="hint">Chiffres inhabituels : visibles, mais hors classement tant qu’ils ne sont pas vérifiés.</p>
+            <ol className="table">{open.slice(0, 20).map((p) => row(p, null))}</ol>
+          </>
         )}
       </section>
 
-      {players.length > 3 && (
-        <section>
-          <SectionHead round="Round 02 · La suite" title="La course continue" />
-          <ol className="list" start={4}>
-            {players.slice(3, 100).map((p, i) => {
-              const index = i + 3;
-              const above = players[index - 1];
-              const tier = division(index, players.length);
-              return (
-                <li key={p.pseudo}>
-                  <a href={`/joueur/${p.pseudo}`}>
-                    <span className="place">{index + 1}</span>
-                    <span className="avatar">
-                      <Companion division={tier} />
-                    </span>
-                    <span className="who">
-                      <strong>{p.pseudo}</strong>
-                      <small>
-                        à {format(above.tokens - p.tokens)} points de {above.pseudo}
-                      </small>
-                    </span>
-                    <span className="score">{format(p.tokens)}</span>
-                  </a>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      )}
-
-      {open.length > 0 && (
-        <section>
-          <SectionHead round="Hors classement" title="Open">
-            Chiffres inhabituels : visibles ici, hors du classement tant qu’ils ne sont pas vérifiés.
-          </SectionHead>
-          <ul className="list">
-            {open.slice(0, 20).map((p) => (
-              <li key={p.pseudo}>
-                <a href={`/joueur/${p.pseudo}`} className="plain">
-                  <strong>{p.pseudo}</strong>
-                  <span className="score">{format(p.tokens)}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section id="formes">
-        <SectionHead round="Round 03 · Évolution" title="Cinq formes">
-          Une forme par division. Elles se gagnent, elles ne s’achètent pas.
-        </SectionHead>
-        <ol className="evolution">
-          {[...DIVISIONS].reverse().map((d) => (
-            <li key={d} className={d}>
+      <section>
+        <h2>Cinq divisions</h2>
+        <p className="hint">Ton faucon change avec ta place au classement général.</p>
+        <ul className="divisions">
+          {DIVISIONS.map((d, i) => (
+            <li key={d}>
               <Companion division={d} />
-              <span>{d}</span>
+              <strong>{d}</strong>
+              <small>{SHARE_OF_PLAYERS[i]}</small>
             </li>
           ))}
-        </ol>
+        </ul>
       </section>
 
-      <section id="rejoindre">
-        <SectionHead round="Round final" title="Réclame ta place">
-          Pour l’instant sur invitation, avec le programme compilé depuis le code source.
-        </SectionHead>
-        <Terminal title="~/maxxer — rejoindre">
-          <span className="s">$</span> export MAXXER_API_URL=https://adresse-du-site{"\n"}
-          <span className="s">$</span> maxxer cursor on <span className="cm"># seulement si tu utilises Cursor</span>
-          {"\n"}
-          <span className="s">$</span> maxxer inspect   <span className="cm"># voir exactement ce qui partirait</span>
-          {"\n"}
-          <span className="s">$</span> maxxer login     <span className="cm"># connecter ta machine</span>
-          {"\n"}
-          <span className="s">$</span> maxxer sync      <span className="cm"># envoyer</span>
-        </Terminal>
-        <div className="insight">
-          <div className="who">Règle du jeu · tokens pilotés</div>
+      <section id="fonctionnement">
+        <h2>Comment ça marche</h2>
+        <p className="hint">Pour l’instant sur invitation, avec le programme compilé depuis le code source.</p>
+        <ol className="steps">
+          <li>
+            <h3>Regarde</h3>
+            <p>Le programme lit les compteurs de tes outils et te montre exactement ce qui partirait.</p>
+            <code>maxxer inspect</code>
+          </li>
+          <li>
+            <h3>Connecte</h3>
+            <p>Donne-lui l’adresse du site, puis valide ta machine avec ton pseudo.</p>
+            <code>maxxer login</code>
+          </li>
+          <li>
+            <h3>Envoie</h3>
+            <p>Une fois, ou toutes les heures avec la synchro automatique.</p>
+            <code>maxxer sync</code>
+          </li>
+        </ol>
+        <div className="rule">
+          <h3>Le score récompense celui qui pilote</h3>
           <p>
             Chaque message que tu écris débloque {format(FORMULA.quota)} tokens comptés en entier. Au-delà, ils comptent
-            pour un dixième : une ferme à tokens ne gagne rien.
+            pour un dixième. Un agent laissé seul toute la nuit rapporte peu.
           </p>
         </div>
-        <p className="note">
-          Jamais de prompts, de réponses, de code, de chemins ni d’adresses e-mail : seulement des compteurs, des noms de
-          modèles et des empreintes illisibles.
-        </p>
-        <p className="note">
-          Codex, Antigravity et Cursor sont expérimentaux : leurs chiffres n’ont pas encore été vérifiés sur de vrais
-          comptes. Cursor est désactivé par défaut, car il faut lire ton jeton de session ; il n’est envoyé qu’à
-          cursor.com, jamais à maxxer.
+      </section>
+
+      <section id="confidentialite">
+        <h2>Confidentialité</h2>
+        <div className="privacy">
+          <div>
+            <h3>Ce qui part</h3>
+            <ul>
+              <li>Des compteurs de tokens et de messages</li>
+              <li>Les noms des modèles et des outils</li>
+              <li>Les heures d’activité, regroupées</li>
+              <li>Des empreintes illisibles, contre les doublons</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Ce qui ne part jamais</h3>
+            <ul>
+              <li>Tes prompts et les réponses</li>
+              <li>Ton code</li>
+              <li>Les chemins de tes fichiers</li>
+              <li>Ton adresse e-mail</li>
+            </ul>
+          </div>
+        </div>
+        <p className="hint">
+          Codex, Antigravity et Cursor sont expérimentaux. Cursor est désactivé par défaut : il faut lire ton jeton de
+          session, envoyé à cursor.com seulement (<code>maxxer cursor on</code>).
         </p>
       </section>
     </main>

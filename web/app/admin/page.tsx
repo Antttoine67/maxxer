@@ -1,6 +1,6 @@
 export default function Admin() {
   return (
-    <main className="solo">
+    <main className="form">
       <h1>Signaux</h1>
       <p className="lead">Laisse pseudo et type vides pour voir la liste.</p>
       <form method="post" action="/api/v1/admin/signals">
