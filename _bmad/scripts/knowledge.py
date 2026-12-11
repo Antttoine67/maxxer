@@ -91,10 +91,11 @@ from config_utils import (  # noqa: E402
 )
 from config_utils import (  # noqa: E402
     ConfigError,
-    central_config_layers,
+    central_config_layers_for_roots,
+    find_bmad_roots,
     find_project_root,
     find_worktree_root,
-    merge_layers,
+    resolve_knowledge_sources,
 )
 from list_templates import MODULE_FOLDER as TEMPLATES_DIR  # noqa: E402
 from list_templates import format_label, listed, owners, read_fields, scalar  # noqa: E402
@@ -367,7 +368,7 @@ def record_document(
         )
         return
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeError as error:
         problems.append(
             {
@@ -400,7 +401,7 @@ def module_topics(module: Module, problems: list[dict[str, object]]) -> list[dic
     topics: list[dict[str, object]] = []
     for path in found:
         try:
-            read_document(path, folder).decode("utf-8")
+            read_document(path, folder).decode("utf-8-sig")
         except (OSError, ValueError) as error:
             problems.append(
                 {"kind": "document", "skill": folder.name, "document": str(path), "problem": f"{path}: {error}"}
@@ -430,7 +431,7 @@ def module_templates(
             continue
         for path in found:
             try:
-                meta = read_fields(read_document(path, owner).decode("utf-8"))
+                meta = read_fields(read_document(path, owner).decode("utf-8-sig"))
             except (OSError, ValueError) as error:
                 problems.append(
                     {"kind": "document", "skill": owner.name, "document": str(path), "problem": f"{path}: {error}"}
@@ -469,7 +470,7 @@ def module_migrations(module: Module, problems: list[dict[str, object]]) -> list
     migrations: list[dict[str, object]] = []
     for path in found:
         try:
-            data = tomllib.loads(read_document(path, folder).decode("utf-8"))
+            data = tomllib.loads(read_document(path, folder).decode("utf-8-sig"))
         except (OSError, ValueError) as error:
             problems.append(migration_problem(folder, path, str(error)))
             continue
@@ -561,7 +562,7 @@ def parse_routing(module: Module, problems: list[dict[str, object]]) -> dict[str
     if not routing_path.exists() and not routing_path.is_symlink():
         return None
     try:
-        raw = read_document(routing_path, module.folder).decode("utf-8")
+        raw = read_document(routing_path, module.folder).decode("utf-8-sig")
         data = tomllib.loads(raw)
     except (OSError, UnicodeError, ValueError, tomllib.TOMLDecodeError) as error:
         problems.append(
@@ -970,7 +971,7 @@ def collect_custom_knowledge(
     project_root: Path | None,
     problems: list[dict[str, object]],
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Load local `_bmad/custom/knowledge/*.md` topics and project `[[knowledge.sources]]`."""
+    """Load local `_bmad/custom/knowledge/*.md` topics and project `[core.knowledge_sources.<id>]`."""
     topic_by_slug: dict[str, dict[str, object]] = {}
 
     if project_root is not None:
@@ -993,34 +994,29 @@ def collect_custom_knowledge(
             has_bmad = False
         if has_bmad:
             try:
-                cfg = merge_layers(central_config_layers(project_root, require_project=False))
+                roots = find_bmad_roots(project_root) or (project_root,)
+                resolved = resolve_knowledge_sources(
+                    central_config_layers_for_roots(roots, require_project=False, include_module_defaults=False),
+                    project_root=roots[-1],
+                )
             except ConfigError as error:
                 problems.append({"kind": "custom_knowledge", "skill": "custom", "problem": str(error)})
-                cfg = {}
-            k_table = cfg.get("knowledge")
-            raw_sources = k_table.get("sources", []) if isinstance(k_table, dict) else []
-            if isinstance(raw_sources, list):
-                for entry in raw_sources:
-                    if not isinstance(entry, dict):
-                        continue
-                    sid = str(entry.get("id", "")).strip()
-                    when = str(entry.get("when", "")).strip()
-                    how = str(entry.get("how", "")).strip()
-                    if not (sid and when and how):
-                        continue
-                    tags = (
-                        [str(t).strip() for t in entry.get("tags", []) if isinstance(t, str) and t.strip()]
-                        if isinstance(entry.get("tags"), list)
-                        else []
-                    )
-                    agents = (
-                        [str(a).strip() for a in entry.get("agents", []) if isinstance(a, str) and a.strip()]
-                        if isinstance(entry.get("agents"), list)
-                        else []
-                    )
-                    sources.append(
-                        {"id": sid, "when": when, "how": how, "tags": tags, "agents": agents, "owner": "custom"}
-                    )
+                resolved = {"sources": []}
+            for entry in resolved["sources"]:
+                if entry.get("ignored"):
+                    continue
+                when = " ".join(entry["guidance"].split()) or f"{entry['kind']} knowledge source"
+                target = " ".join((entry.get("resolved_target") or entry["target"]).split())
+                sources.append(
+                    {
+                        "id": entry["id"],
+                        "when": when,
+                        "how": " ".join(part for part in (entry["kind"], entry["tool"], target) if part),
+                        "tags": list(entry["scope"]),
+                        "agents": [],
+                        "owner": "custom",
+                    }
+                )
 
     return sorted(topic_by_slug.values(), key=lambda item: str(item["id"])), sources
 
@@ -1039,7 +1035,7 @@ def build_index(
         manifest = folder / MANIFEST_NAME
         if manifest.is_file():
             try:
-                manifests[name] = tomllib.loads(manifest.read_text(encoding="utf-8"))
+                manifests[name] = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeError, tomllib.TOMLDecodeError):
                 manifests[name] = {}
 
@@ -1076,7 +1072,7 @@ def build_index(
             help_path = module.folder / HELP_NAME
             if help_path.is_file():
                 try:
-                    legacy_help = read_document(help_path, module.folder).decode("utf-8").strip()
+                    legacy_help = read_document(help_path, module.folder).decode("utf-8-sig").strip()
                 except (OSError, UnicodeError, ValueError) as error:
                     problems.append(
                         {
