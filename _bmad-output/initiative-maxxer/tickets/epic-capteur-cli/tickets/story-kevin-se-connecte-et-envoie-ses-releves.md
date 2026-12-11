@@ -71,10 +71,6 @@ maxxer login enregistre la machine et range le jeton dans le trousseau ; maxxer 
 
 ## Notes
 
-- Unknown: Sur un Linux sans trousseau, maxxer refuse-t-il de se connecter ou garde-t-il le jeton dans un fichier protégé avec un avertissement ?
+- Decision: 2026-12-07 (créateur) — Linux sans trousseau : le jeton est gardé dans `token` (permissions 0600) du dossier de données, avec un avertissement à chaque `login`.
 - state.json lu par inspect (1.1) : state_version, next_seq, last_hash, last_sent{outil:{jour:relevé sans empreintes}} ; sent/<outil>/<jour>.fp = empreintes de 16 octets concaténées. Story 1.3 doit écrire ce format.
-
-## Notes
-
-- Unknown: sur un Linux sans trousseau, maxxer refuse-t-il de se connecter ou garde-t-il le jeton dans un fichier protégé avec un avertissement ? — à trancher par le créateur avant de commencer.
 - Contrôle au-delà des critères (risque élevé) : tuer le processus au milieu d'une écriture de file, puis vérifier qu'une nouvelle synchro reprend sans trou dans la chaîne.

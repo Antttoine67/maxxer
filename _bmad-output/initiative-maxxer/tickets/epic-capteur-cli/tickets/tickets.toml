@@ -37,7 +37,6 @@ covers = ["R5", "R6"]
 after = [1]
 hitl = false
 risk = "high"
-unknown = "Sur un Linux sans trousseau, maxxer refuse-t-il de se connecter ou garde-t-il le jeton dans un fichier protégé avec un avertissement ?"
 references = ["architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-14, AD-20, AD-21, AD-23)"]
 refine = true
 plan_checkpoint = true

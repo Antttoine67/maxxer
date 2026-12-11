@@ -66,8 +66,8 @@ Les joueurs installent un capteur qu'ils peuvent auditer et qui n'envoie que des
 
 ## Notes
 
-- Open question: Signature système (Authenticode, notarisation macOS) en plus de minisign : coûts annuels acceptés ? — créateur, avant la bêta.
-- Open question: Trousseau absent (Linux sans service de secrets) : refuser ou fichier 0600 avec avertissement ? — créateur, avant la bêta.
+- Decision: 2026-12-11 — trousseau absent sous Linux : fichier `token` en 0600 avec avertissement (tranché par le créateur le 2026-12-07, appliqué en 1.3).
+- Open question: Signature système (Authenticode, notarisation macOS) en plus de minisign : coûts annuels acceptés ? — créateur, avant la bêta ; laissée ouverte le 2026-12-11, à trancher avec la story 1.5.
 - Decision: 2026-12-06 — R8 (rang estimé local) est livré par la story 1 d'epic-partage-et-defi, qui attend l'histogramme de E03 ; la laisser ici créait un cycle avec l'ordre E01 → E03.
 - Decision: 2026-12-06 — découpage en 5 stories validé par le créateur ; stories 1 et 2 avec vérification par le créateur sur ses vrais fichiers ; story 3 bloquée par la question du trousseau Linux.
 - Decision: 2026-12-06 — epic-ingestion-et-score n'attend plus l'epic entier : ses stories citeront 1.1 (contrat du relevé) et 1.3 (envoi).
