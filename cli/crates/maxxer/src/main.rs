@@ -15,14 +15,14 @@ mod planification;
 mod reseau;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use releve::{Jour, Outil, Releve};
 use sources::{antigravity, claude_code, codex, cursor as cursor_local};
 
-use crate::etat::Blocage;
+use crate::etat::{Blocage, ErreurEtat};
 use crate::jeton::Magasin;
 use crate::reseau::Serveur;
 
@@ -98,7 +98,17 @@ fn outil(s: &str) -> Result<Outil, String> {
 }
 
 fn main() -> ExitCode {
-    let resultat = match Cli::parse().commande {
+    let commande = Cli::parse().commande;
+    if matches!(
+        commande,
+        Commande::Inspect { .. }
+            | Commande::Cursor { .. }
+            | Commande::Schedule { .. }
+            | Commande::Sync { dry_run: true, .. }
+    ) {
+        rappeler_echec();
+    }
+    let resultat = match commande {
         Commande::Planifie { detache, dossier } => {
             return planification::lancer(&dossier, detache);
         }
@@ -119,25 +129,28 @@ fn main() -> ExitCode {
 }
 
 /// Relevés recalculés de tous les outils présents ; `None` si aucun.
-fn lire_releves() -> Result<Option<Vec<Releve>>, String> {
+fn lire_releves() -> Option<Vec<Releve>> {
     let mut releves = Vec::new();
     let mut trouve = false;
+    // Un outil illisible n'empêche pas les autres de partir.
     let mut ajouter = |nom: &str, lus: std::io::Result<Vec<Releve>>| {
         trouve = true;
-        releves.extend(lus.map_err(|e| format!("lecture de {nom} impossible : {e}"))?);
-        Ok::<(), String>(())
+        match lus {
+            Ok(r) => releves.extend(r),
+            Err(e) => eprintln!("maxxer : lecture de {nom} impossible : {e}"),
+        }
     };
     let e = claude_code::Emplacements::par_defaut();
     if e.existe() {
-        ajouter("Claude Code", claude_code::lire(&e))?;
+        ajouter("Claude Code", claude_code::lire(&e));
     }
     let e = codex::Emplacements::par_defaut();
     if e.existe() {
-        ajouter("Codex", codex::lire(&e))?;
+        ajouter("Codex", codex::lire(&e));
     }
     let e = antigravity::Emplacements::par_defaut();
     if e.existe() {
-        ajouter("Antigravity", antigravity::lire(&e))?;
+        ajouter("Antigravity", antigravity::lire(&e));
     }
     if let Some(d) = etat::dossier_donnees()
         && cursor::active(&d)
@@ -146,9 +159,9 @@ fn lire_releves() -> Result<Option<Vec<Releve>>, String> {
         ajouter(
             "Cursor",
             cursor_local::lire(&cursor::chemin_cache(&d), &bases),
-        )?;
+        );
     }
-    Ok(trouve.then_some(releves))
+    trouve.then_some(releves)
 }
 
 fn dossier() -> Result<PathBuf, String> {
@@ -172,20 +185,34 @@ fn inspect(jour: Option<&Jour>, outil: Option<Outil>) -> Result<(), String> {
             return afficher(&octets);
         }
     }
-    let Some(mut releves) = lire_releves()? else {
-        eprintln!(
-            "Aucune donnée de Claude Code, Codex, Antigravity ou Cursor trouvée : rien à envoyer."
-        );
-        return Ok(());
-    };
-    releves.retain(|r| outil.is_none_or(|o| r.tool == o));
     let dossier = etat::dossier_donnees();
     let etat = match dossier.as_deref() {
         Some(d) => etat::lire_etat(d).map_err(|e| e.to_string())?,
         None => etat::Etat::default(),
     };
-    let envoi = envoi::construire(releves, &etat, dossier.as_deref(), jour, envoi::client()?)
-        .map_err(|e| e.to_string())?;
+    let lus = lire_releves();
+    if lus.is_none() && etat.reprise.is_empty() {
+        eprintln!(
+            "Aucune donnée de Claude Code, Codex, Antigravity ou Cursor trouvée : rien à envoyer."
+        );
+        return Ok(());
+    }
+    if jour.is_some() || outil.is_some() {
+        eprintln!(
+            "Aperçu filtré : maxxer sync enverra tous les jours et tous les outils ensemble."
+        );
+    }
+    if dossier.as_deref().is_some_and(cursor::active) {
+        eprintln!("maxxer sync télécharge d'abord les derniers chiffres de Cursor, absents ici.");
+    }
+    let envoi = envoi::construire(
+        lus.unwrap_or_default(),
+        &etat,
+        dossier.as_deref(),
+        envoi::Filtre { jour, outil },
+        envoi::client()?,
+    )
+    .map_err(|e| e.to_string())?;
     match envoi {
         None => eprintln!("Rien de nouveau à envoyer."),
         Some(envoi) => afficher(&releve::serialiser(&envoi))?,
@@ -233,7 +260,9 @@ fn connexion() -> Result<(), String> {
     let serveur = Serveur::configure()?.ok_or(SANS_SERVEUR)?;
     let dossier = dossier()?;
     let magasin = jeton::Systeme::nouveau(&dossier);
-    login::connecter(&dossier, &serveur, &magasin, &envoi::client()?)
+    login::connecter(&dossier, &serveur, &magasin, &envoi::client()?)?;
+    let _ = std::fs::remove_file(chemin_echec(&dossier));
+    Ok(())
 }
 
 fn message_blocage(blocage: Blocage) -> String {
@@ -244,7 +273,64 @@ fn message_blocage(blocage: Blocage) -> String {
     .to_owned()
 }
 
+/// Trace du dernier échec de `sync`, effacée par la synchro réussie suivante.
+fn chemin_echec(dossier: &Path) -> PathBuf {
+    dossier.join("dernier-echec")
+}
+
+/// La synchro automatique échoue sans témoin : on le dit à la commande suivante.
+fn rappeler_echec() {
+    let Some(d) = etat::dossier_donnees() else {
+        return;
+    };
+    if let Ok(raison) = std::fs::read_to_string(chemin_echec(&d)) {
+        eprintln!("maxxer : la dernière synchro a échoué : {}", raison.trim());
+        if let Some(jour) = file::dernier_accepte(&d) {
+            eprintln!("Dernier envoi accepté : {jour}.");
+        }
+    }
+}
+
+/// Synchronise et garde la trace d'un échec.
 fn sync(quiet: bool) -> Result<(), String> {
+    let resultat = synchroniser(quiet);
+    let echec = match &resultat {
+        Ok(Bilan::Reussi) => None,
+        Ok(Bilan::SansEffet) => return Ok(()),
+        Ok(Bilan::Remis(raison)) => Some(raison),
+        Err(raison) => Some(raison),
+    };
+    // Au mieux : une trace manquante ne change pas le résultat de la synchro.
+    if let Some(d) = etat::dossier_donnees().filter(|d| d.is_dir()) {
+        let chemin = chemin_echec(&d);
+        let _ = match echec {
+            Some(raison) => etat::ecrire_atomique(&chemin, raison.as_bytes()),
+            None => std::fs::remove_file(&chemin),
+        };
+    }
+    resultat.map(|_| ())
+}
+
+enum Bilan {
+    Reussi,
+    /// Rien à faire ici : pas de serveur, pas de jeton ou synchro déjà en cours.
+    SansEffet,
+    /// Panne passagère, la file attend.
+    Remis(String),
+}
+
+/// Un fichier d'empreintes abîmé bloque la chaîne, pour que `login` répare.
+fn noter_abime(dossier: &Path, etat: &mut etat::Etat, erreur: ErreurEtat) -> String {
+    if matches!(erreur, ErreurEtat::EmpreintesIllisibles(_)) {
+        etat.blocage = Some(Blocage::Conflit);
+        if let Err(e) = etat::enregistrer(dossier, etat) {
+            return ErreurEtat::Ecriture(e).to_string();
+        }
+    }
+    erreur.to_string()
+}
+
+fn synchroniser(quiet: bool) -> Result<Bilan, String> {
     let dire = |message: &str| {
         if !quiet {
             eprintln!("{message}");
@@ -252,7 +338,7 @@ fn sync(quiet: bool) -> Result<(), String> {
     };
     let Some(serveur) = Serveur::configure()? else {
         dire(&format!("maxxer : {SANS_SERVEUR}"));
-        return Ok(());
+        return Ok(Bilan::SansEffet);
     };
     let dossier = dossier()?;
     let magasin = jeton::Systeme::nouveau(&dossier);
@@ -261,13 +347,13 @@ fn sync(quiet: bool) -> Result<(), String> {
             inspect(None, None)?;
         }
         dire("Rien n'a été envoyé : lance maxxer login.");
-        return Ok(());
+        return Ok(Bilan::SansEffet);
     }
     let Some(_verrou) =
         etat::verrouiller(&dossier).map_err(|e| format!("verrou impossible : {e}"))?
     else {
         dire("Une autre synchro est en cours.");
-        return Ok(());
+        return Ok(Bilan::SansEffet);
     };
     // Relu sous le verrou : un `login` a pu changer le jeton entre-temps.
     let jeton = magasin
@@ -277,7 +363,22 @@ fn sync(quiet: bool) -> Result<(), String> {
     if let Some(blocage) = etat.blocage {
         return Err(message_blocage(blocage));
     }
-    file::reprendre(&dossier, &mut etat).map_err(|e| e.to_string())?;
+    match &etat.serveur {
+        Some(s) if s != serveur.adresse() => {
+            return Err(format!(
+                "cette machine est connectée à {s}, pas au serveur de MAXXER_API_URL : rien n'est envoyé. Refais maxxer login pour changer de serveur."
+            ));
+        }
+        Some(_) => {}
+        // État d'avant ce contrôle : le serveur actuel est retenu.
+        None => {
+            etat.serveur = Some(serveur.adresse().to_owned());
+            etat::enregistrer(&dossier, &etat).map_err(|e| ErreurEtat::Ecriture(e).to_string())?;
+        }
+    }
+    if let Err(e) = file::reprendre(&dossier, &mut etat) {
+        return Err(noter_abime(&dossier, &mut etat, e));
+    }
     if let Some(blocage) = etat.blocage {
         return Err(message_blocage(blocage));
     }
@@ -288,19 +389,33 @@ fn sync(quiet: bool) -> Result<(), String> {
     {
         eprintln!("maxxer : Cursor : {e}");
     }
-    if let Some(releves) = lire_releves()? {
-        let client = envoi::client()?;
-        let lots = envoi::decouper(releves, &etat, Some(&dossier), None, &client)
-            .map_err(|e| e.to_string())?;
-        file::figer(&dossier, &mut etat, lots, &client).map_err(|e| e.to_string())?;
+    let client = envoi::client()?;
+    let fige = envoi::decouper(
+        lire_releves().unwrap_or_default(),
+        &etat,
+        Some(&dossier),
+        envoi::Filtre::default(),
+        &client,
+    )
+    .and_then(|lots| file::figer(&dossier, &mut etat, lots, &client));
+    if let Err(e) = fige {
+        return Err(noter_abime(&dossier, &mut etat, e));
     }
     match file::envoyer(&dossier, &mut etat, &serveur, &jeton).map_err(|e| e.to_string())? {
         file::Issue::Vide(0) => dire("Rien de nouveau à envoyer."),
         file::Issue::Vide(n) => dire(&format!("Envois acceptés : {n}.")),
-        file::Issue::Remise(raison) => dire(&format!(
-            "{raison} : les relevés partiront à la prochaine synchro."
-        )),
+        file::Issue::Remise(raison) => {
+            dire(&format!(
+                "{raison} : les relevés partiront à la prochaine synchro."
+            ));
+            return Ok(Bilan::Remis(raison));
+        }
+        file::Issue::Refus(statut) => {
+            return Err(format!(
+                "le serveur refuse l'envoi ({statut}) ; les relevés restent en file. Vérifie MAXXER_API_URL ou mets maxxer à jour."
+            ));
+        }
         file::Issue::Bloque(blocage) => return Err(message_blocage(blocage)),
     }
-    Ok(())
+    Ok(Bilan::Reussi)
 }

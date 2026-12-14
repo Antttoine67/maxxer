@@ -5,7 +5,8 @@
 //! [`serialiser`], produit les octets affichés par `inspect` et envoyés (AD-15).
 //! Ce crate ne fait aucune entrée/sortie (AD-19).
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -181,14 +182,15 @@ chaine_validee!(
 );
 
 impl Semver {
-    /// Clé de tri numérique (majeur, mineur, correctif, pré-version).
-    pub fn cle_tri(&self) -> (u32, u32, u32, String) {
+    /// Clé de tri numérique ; une version finale vient après ses pré-versions.
+    pub fn cle_tri(&self) -> (u32, u32, u32, bool, String) {
         let (noyau, pre) = self.0.split_once('-').unwrap_or((&self.0, ""));
         let mut it = noyau.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
         (
             it.next().unwrap_or(0),
             it.next().unwrap_or(0),
             it.next().unwrap_or(0),
+            pre.is_empty(),
             pre.to_owned(),
         )
     }
@@ -494,7 +496,8 @@ impl Releve {
 
 /// Fusionne le dernier relevé accepté et le relevé recalculé : chaque compteur
 /// vaut le maximum des deux. Rend `None` si rien n'a monté (le relevé ne doit
-/// pas partir). Les empreintes sont celles de `actuel` (déjà filtrées).
+/// pas partir) et si `actuel` n'a pas d'empreinte à envoyer. Les empreintes sont
+/// celles de `actuel` (déjà filtrées).
 pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
     let mut f = actuel.clone();
 
@@ -510,6 +513,7 @@ pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
     f.parser.lines_parsed = ancien.parser.lines_parsed.max(actuel.parser.lines_parsed);
     f.parser.lines_skipped = ancien.parser.lines_skipped.max(actuel.parser.lines_skipped);
 
+    let envoyes: BTreeSet<Modele> = ancien.models.iter().map(|m| m.model.clone()).collect();
     let mut modeles: BTreeMap<Modele, UsageModele> = BTreeMap::new();
     for m in ancien.models.iter().chain(actuel.models.iter()) {
         modeles
@@ -524,7 +528,7 @@ pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
             })
             .or_insert_with(|| m.clone());
     }
-    f.models = modeles.into_values().take(MAX_MODELES).collect();
+    f.models = plafonner_modeles(modeles, &envoyes);
 
     f.human_messages = ancien.human_messages.max(actuel.human_messages);
     f.assistant_messages = ancien.assistant_messages.max(actuel.assistant_messages);
@@ -543,16 +547,48 @@ pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
     if f.plan.is_none() {
         f.plan = ancien.plan.clone();
     }
+    if f.rate_limits.is_none() {
+        f.rate_limits = ancien.rate_limits.clone();
+    }
 
-    // AD-16 : n'émettre que si un compteur a monté. Versions, version du
-    // parser, plan et limites ne comptent pas.
+    // AD-16 : n'émettre que si un compteur a monté ou s'il reste des empreintes
+    // à envoyer. Versions, version du parser, plan et limites ne comptent pas.
     let mut comparable = f.clone();
     comparable.fingerprints = ancien.fingerprints.clone();
     comparable.tool_versions = ancien.tool_versions.clone();
     comparable.parser.version = ancien.parser.version;
     comparable.plan = ancien.plan.clone();
     comparable.rate_limits = ancien.rate_limits.clone();
-    if comparable == *ancien { None } else { Some(f) }
+    if comparable == *ancien && f.fingerprints.new.is_empty() {
+        None
+    } else {
+        Some(f)
+    }
+}
+
+/// Garde au plus [`MAX_MODELES`] modèles : d'abord `prioritaires` (déjà envoyés,
+/// ils ne doivent pas disparaître), puis les plus gros. Triés par nom.
+pub fn plafonner_modeles(
+    modeles: BTreeMap<Modele, UsageModele>,
+    prioritaires: &BTreeSet<Modele>,
+) -> Vec<UsageModele> {
+    let volume = |m: &UsageModele| {
+        [
+            m.input_tokens,
+            m.output_tokens,
+            m.cache_read_tokens,
+            m.cache_write_tokens,
+        ]
+        .into_iter()
+        .fold(0u64, u64::saturating_add)
+    };
+    let mut liste: Vec<UsageModele> = modeles.into_values().collect();
+    if liste.len() > MAX_MODELES {
+        liste.sort_by_key(|m| Reverse((prioritaires.contains(&m.model), volume(m))));
+        liste.truncate(MAX_MODELES);
+        liste.sort_by(|a, b| a.model.cmp(&b.model));
+    }
+    liste
 }
 
 /// Trie les versions par ordre numérique et garde les [`MAX_VERSIONS`] plus récentes.
@@ -628,6 +664,95 @@ mod tests {
         let mut actuel = releve(9, 9);
         actuel.parser.version = 2;
         assert_eq!(fusion_max(&releve(9, 9), &actuel), None);
+    }
+
+    #[test]
+    fn version_finale_apres_sa_beta() {
+        let v = ["2.1.0", "2.1.0-beta"]
+            .map(|s| Semver::try_from(s).unwrap())
+            .to_vec();
+        let t: Vec<String> = trier_versions(v).into_iter().map(String::from).collect();
+        assert_eq!(t, ["2.1.0-beta", "2.1.0"]);
+    }
+
+    fn usage(nom: &str, entree: u64) -> UsageModele {
+        UsageModele {
+            model: Modele::try_from(nom).unwrap(),
+            input_tokens: entree,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            assistant_messages: 1,
+        }
+    }
+
+    /// Purge partielle puis nouvelle activité : aucun modèle, aucune heure ni
+    /// aucun écart ne baisse.
+    #[test]
+    fn fusion_modeles_heures_et_ecarts_jamais_en_baisse() {
+        let (mut ancien, mut actuel) = (releve(5, 5), releve(1, 6));
+        ancien.models = vec![usage("haiku", 7), usage("opus", 100)];
+        actuel.models = vec![usage("opus", 40), usage("sonnet", 3)];
+        ancien.hours[9].human_messages = 4;
+        ancien.hours[9].active_minutes = 3;
+        actuel.hours[9].human_messages = 1;
+        ancien.human_gaps.m5_to_30m = 2;
+        actuel.human_gaps.lt_10s = 1;
+        let f = fusion_max(&ancien, &actuel).unwrap();
+        assert_eq!(
+            f.models,
+            [usage("haiku", 7), usage("opus", 100), usage("sonnet", 3)]
+        );
+        assert_eq!(
+            (f.hours[9].human_messages, f.hours[9].active_minutes),
+            (4, 3)
+        );
+        assert_eq!((f.human_gaps.m5_to_30m, f.human_gaps.lt_10s), (2, 1));
+    }
+
+    #[test]
+    fn au_dela_de_32_modeles_les_envoyes_restent_puis_les_plus_gros() {
+        let (mut ancien, mut actuel) = (releve(1, 1), releve(1, 2));
+        ancien.models = vec![usage("zz", 1)];
+        actuel.models = (0..40u64)
+            .map(|i| usage(&format!("m{i:02}"), i + 10))
+            .collect();
+        let f = fusion_max(&ancien, &actuel).unwrap();
+        assert_eq!(f.models.len(), MAX_MODELES);
+        assert_eq!(f.models.first().unwrap().model.as_str(), "m09");
+        assert_eq!(f.models.last().unwrap().model.as_str(), "zz");
+    }
+
+    #[test]
+    fn fusion_envoie_des_empreintes_nouvelles_sans_hausse() {
+        let mut actuel = releve(1, 1);
+        actuel.fingerprints.new = vec![Empreinte128([7; 16])];
+        let f = fusion_max(&releve(9, 9), &actuel).unwrap();
+        assert_eq!((f.human_messages, f.fingerprints.new.len()), (9, 1));
+    }
+
+    #[test]
+    fn fusion_garde_les_limites_connues() {
+        let mut ancien = releve(1, 1);
+        ancien.rate_limits = Some(RateLimits {
+            primary: None,
+            secondary: None,
+        });
+        let f = fusion_max(&ancien, &releve(2, 1)).unwrap();
+        assert_eq!(f.rate_limits, ancien.rate_limits);
+    }
+
+    #[test]
+    fn limites_des_tranches_d_ecart() {
+        let mut e = EcartsHumains::default();
+        for s in [9, 10, 59, 60, 299, 300, 1799, 1800] {
+            e.ajouter(s);
+        }
+        assert_eq!(
+            (e.lt_10s, e.s10_to_60s, e.m1_to_5m, e.m5_to_30m, e.gt_30m),
+            (1, 2, 2, 2, 1)
+        );
     }
 
     #[test]

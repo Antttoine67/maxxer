@@ -16,9 +16,10 @@ use crate::reseau::{self, Serveur};
 /// ID machine du système. Il ne quitte jamais ce module en clair.
 fn id_machine() -> Option<String> {
     let id = match std::env::consts::OS {
-        "linux" => std::fs::read_to_string("/etc/machine-id")
-            .or_else(|_| std::fs::read_to_string("/var/lib/dbus/machine-id"))
-            .ok()?,
+        "linux" => ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+            .iter()
+            .filter_map(|c| std::fs::read_to_string(c).ok())
+            .find(|id| id_utilisable(id))?,
         "windows" => valeur_apres(
             &sortie(
                 "reg",
@@ -40,6 +41,11 @@ fn id_machine() -> Option<String> {
     };
     let id = id.trim().to_owned();
     (!id.is_empty()).then_some(id)
+}
+
+/// systemd laisse un fichier vide ou `uninitialized` avant le premier démarrage.
+fn id_utilisable(id: &str) -> bool {
+    !matches!(id.trim(), "" | "uninitialized")
 }
 
 fn sortie(programme: &str, args: &[&str]) -> Option<String> {
@@ -68,9 +74,10 @@ fn affichable(v: &Value) -> Option<String> {
     (!s.is_empty() && s.len() <= 200 && s.chars().all(|c| !c.is_control())).then(|| s.to_owned())
 }
 
-fn code_erreur(corps: &Value) -> Option<&str> {
-    let e = &corps["error"];
-    e.as_str().or_else(|| e["code"].as_str())
+fn avertir_fichier() {
+    eprintln!(
+        "Attention : pas de trousseau sur ce système. Le jeton est dans le fichier « token » du dossier de maxxer, lisible par ton seul compte."
+    );
 }
 
 pub fn connecter(
@@ -92,7 +99,17 @@ pub fn connecter(
         },
         Err(e) => return Err(e.to_string()),
     };
-    if etat.blocage.is_none() && magasin.lire()?.is_some() {
+    // Lu même après un blocage : un trousseau hors de portée se voit avant de
+    // demander un code.
+    let jeton = magasin.lire()?;
+    let meme_serveur = etat
+        .serveur
+        .as_deref()
+        .is_none_or(|s| s == serveur.adresse());
+    if etat.blocage.is_none() && jeton.is_some() && meme_serveur {
+        if magasin.en_fichier() {
+            avertir_fichier();
+        }
         println!("Cette machine est déjà connectée.");
         return Ok(());
     }
@@ -146,7 +163,7 @@ pub fn connecter(
         if reponse.statut == 429 || reponse.statut >= 500 {
             continue;
         }
-        match code_erreur(&corps) {
+        match reseau::code_erreur(&corps) {
             Some("authorization_pending") => {}
             Some("slow_down") => intervalle += 5,
             Some("expired_token") => return Err("code expiré ; relance maxxer login".to_owned()),
@@ -156,11 +173,15 @@ pub fn connecter(
     };
 
     let rangement = magasin.ranger(&jeton)?;
-    file::repartir_de_zero(dossier, &mut etat).map_err(ecriture)?;
-    if rangement == Rangement::Fichier {
+    etat.serveur = Some(serveur.adresse().to_owned());
+    let perdus = file::repartir_de_zero(dossier, &mut etat).map_err(ecriture)?;
+    if perdus > 0 {
         eprintln!(
-            "Attention : pas de trousseau sur ce système. Le jeton est dans le fichier « token » du dossier de maxxer, lisible par ton seul compte."
+            "Attention : {perdus} envoi(s) refusé(s) ou illisible(s) n'ont pas pu être repris. Leurs jours repartiront si les fichiers d'origine existent encore."
         );
+    }
+    if rangement == Rangement::Fichier {
+        avertir_fichier();
     }
     println!("Machine connectée. Lance maxxer sync pour envoyer tes relevés.");
     Ok(())
@@ -187,6 +208,13 @@ mod tests {
             *self.0.borrow_mut() = Some(jeton.to_owned());
             Ok(Rangement::Trousseau)
         }
+    }
+
+    #[test]
+    fn id_machine_vide_ou_non_initialise_refuse() {
+        assert!(id_utilisable("0123abcd\n"));
+        assert!(!id_utilisable("\n"));
+        assert!(!id_utilisable("uninitialized\n"));
     }
 
     #[test]

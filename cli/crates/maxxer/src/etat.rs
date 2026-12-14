@@ -5,7 +5,7 @@
 //! `~/Library/Application Support/maxxer` ou `~/.local/share/maxxer`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File, Permissions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,6 +34,16 @@ pub struct Etat {
     /// Pourquoi plus rien ne part, jusqu'au prochain `login`.
     #[serde(default)]
     pub blocage: Option<Blocage>,
+    /// Envoi refusé par un `400` : ses relevés ne sont pas repris au `login`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refuse: Option<u64>,
+    /// Adresse du serveur qui a délivré le jeton.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serveur: Option<String>,
+    /// Relevés jamais acceptés par la machine précédente, avec toutes leurs
+    /// empreintes : ils partent avec le premier gel de la nouvelle chaîne.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reprise: Vec<Releve>,
     #[serde(default = "seq_initial")]
     pub next_seq: u64,
     #[serde(default)]
@@ -62,6 +72,9 @@ impl Default for Etat {
             state_version: STATE_VERSION,
             installation_id: None,
             blocage: None,
+            refuse: None,
+            serveur: None,
+            reprise: Vec::new(),
             next_seq: 1,
             last_hash: None,
             last_sent: BTreeMap::new(),
@@ -94,7 +107,7 @@ impl std::fmt::Display for ErreurEtat {
             ),
             ErreurEtat::EmpreintesIllisibles(p) => write!(
                 f,
-                "fichier d'empreintes envoyées illisible : {p} ; rien n'a été modifié"
+                "fichier d'empreintes envoyées illisible : {p} ; refais maxxer login"
             ),
         }
     }
@@ -107,11 +120,17 @@ pub fn lire_etat(dossier: &Path) -> Result<Etat, ErreurEtat> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Etat::default()),
         Err(e) => return Err(ErreurEtat::Lecture(e)),
     };
-    let etat: Etat = serde_json::from_slice(&octets).map_err(ErreurEtat::Illisible)?;
-    if etat.state_version > STATE_VERSION {
-        return Err(ErreurEtat::VersionInconnue(etat.state_version));
+    // La version d'abord : un format plus récent n'est pas un état abîmé.
+    #[derive(Deserialize)]
+    struct Version {
+        state_version: u32,
     }
-    Ok(etat)
+    if let Ok(v) = serde_json::from_slice::<Version>(&octets)
+        && v.state_version > STATE_VERSION
+    {
+        return Err(ErreurEtat::VersionInconnue(v.state_version));
+    }
+    serde_json::from_slice(&octets).map_err(ErreurEtat::Illisible)
 }
 
 /// Empreintes déjà envoyées pour (outil, jour) : `sent/<outil>/<jour>.fp`,
@@ -150,12 +169,66 @@ pub fn ecrire_atomique(chemin: &Path, octets: &[u8]) -> io::Result<()> {
     if let Some(parent) = chemin.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temporaire = chemin.with_extension("tmp");
-    let mut fichier = File::create(&temporaire)?;
-    fichier.write_all(octets)?;
-    fichier.sync_all()?;
-    drop(fichier);
-    fs::rename(&temporaire, chemin)
+    remplacer(&chemin.with_extension("tmp"), chemin, octets, None)
+}
+
+/// Écrit `temporaire` puis le renomme en `chemin`. Les `droits` sont posés avant
+/// le contenu : il n'est jamais lisible plus largement que prévu.
+pub fn remplacer(
+    temporaire: &Path,
+    chemin: &Path,
+    octets: &[u8],
+    droits: Option<Permissions>,
+) -> io::Result<()> {
+    match fs::remove_file(temporaire) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if droits.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let ecrire = || {
+        let mut fichier = options.open(temporaire)?;
+        if let Some(d) = droits {
+            fichier.set_permissions(d)?;
+        }
+        fichier.write_all(octets)?;
+        fichier.sync_all()?;
+        drop(fichier);
+        fs::rename(temporaire, chemin)
+    };
+    ecrire().inspect_err(|_| {
+        let _ = fs::remove_file(temporaire);
+    })?;
+    // Le renommage doit survivre à une coupure de courant. Certains systèmes de
+    // fichiers refusent de synchroniser un dossier : rien de plus à faire.
+    #[cfg(unix)]
+    if let Some(parent) = chemin.parent() {
+        let _ = File::open(parent).and_then(|d| d.sync_all());
+    }
+    Ok(())
+}
+
+/// Crée le dossier de données, réservé au compte sous Unix. Celui de
+/// l'emplacement par défaut est refermé s'il était plus ouvert.
+fn preparer_dossier(dossier: &Path) -> io::Result<()> {
+    let existait = dossier.is_dir();
+    fs::create_dir_all(dossier)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let par_defaut = std::env::var_os("MAXXER_DATA_DIR").is_none_or(|v| v.is_empty());
+        if !existait || par_defaut {
+            fs::set_permissions(dossier, Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = existait;
+    Ok(())
 }
 
 pub fn enregistrer(dossier: &Path, etat: &Etat) -> io::Result<()> {
@@ -205,7 +278,7 @@ pub fn purger_empreintes(dossier: &Path) {
 /// Verrou exclusif de `sync` et `login`, relâché à la destruction du fichier.
 /// `None` : un autre processus le tient.
 pub fn verrouiller(dossier: &Path) -> io::Result<Option<File>> {
-    fs::create_dir_all(dossier)?;
+    preparer_dossier(dossier)?;
     let fichier = File::options()
         .create(true)
         .truncate(false)

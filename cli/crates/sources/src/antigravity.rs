@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
 use crate::commun::{
-    Humain, Instant, Reponse, Sante, Usage, assembler, dossier_personnel, dossiers_de, lister,
+    Humain, Instant, Liste, Reponse, Sante, Usage, assembler, dossier_personnel, dossiers_de,
 };
 
 /// Version du parser Antigravity (`parser.version`).
@@ -62,16 +62,13 @@ pub fn empreinte(response_id: &str) -> Empreinte128 {
 
 /// Un relevé par jour UTC, du plus ancien au plus récent.
 pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
-    let mut fichiers = Vec::new();
+    let mut liste = Liste::default();
     for dossier in &emplacements.conversations {
-        lister(
-            dossier,
-            &|c| c.extension().is_some_and(|e| e == "db"),
-            &mut fichiers,
-        )?;
+        liste.ajouter(dossier, &|c| c.extension().is_some_and(|e| e == "db"));
     }
+    let mut fichiers = std::mem::take(&mut liste.fichiers);
     fichiers.sort();
-    fichiers.dedup();
+    liste.signaler("Antigravity");
 
     let mut agg = Agregat::default();
     for f in &fichiers {

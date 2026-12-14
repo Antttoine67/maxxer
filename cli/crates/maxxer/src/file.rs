@@ -91,6 +91,8 @@ pub fn figer(
         return Ok(());
     }
     let mut suivant = etat.clone();
+    // Reprise incluse dans ces lots par `envoi::decouper`.
+    suivant.reprise.clear();
     for lot in &lots {
         let envoi = envoi::envoi(
             suivant.next_seq,
@@ -126,6 +128,8 @@ pub enum Issue {
     Vide(usize),
     /// Panne passagère : la file attend la prochaine synchro.
     Remise(String),
+    /// Le serveur refuse sans bloquer la chaîne : réessayer ne suffira sans doute pas.
+    Refus(u16),
     Bloque(Blocage),
 }
 
@@ -143,18 +147,33 @@ pub fn envoyer(
             Ok(r) => r,
             Err(e) => return Ok(Issue::Remise(e)),
         };
+        // Seul un code du contrat vient du serveur ; un proxy répond autre chose.
+        let corps = reseau::json(&reponse.corps);
+        let du_contrat = reseau::code_erreur(&corps).is_some();
         let blocage = match reponse.statut {
             // Un `200` sans le bon `accepted_seq` (portail captif…) ne vaut rien.
-            200 if reseau::json(&reponse.corps)["accepted_seq"].as_u64() == Some(seq) => {
-                journaliser(dossier, seq, &sha256(&octets)).map_err(ErreurEtat::Ecriture)?;
+            200 if corps["accepted_seq"].as_u64() == Some(seq) => {
                 fs::remove_file(chemin(dossier, seq)).map_err(ErreurEtat::Ecriture)?;
+                // Simple trace : elle ne retient jamais la file.
+                if let Err(e) = journaliser(dossier, seq, &sha256(&octets)) {
+                    eprintln!("maxxer : écriture de sent.log impossible : {e}");
+                }
                 acceptes += 1;
                 continue;
             }
-            400 | 409 => Blocage::Conflit,
-            401 => Blocage::Revoque,
-            200 => return Ok(Issue::Remise("réponse inattendue du serveur".to_owned())),
-            s => return Ok(Issue::Remise(format!("le serveur a répondu {s}"))),
+            400 if du_contrat => {
+                etat.refuse = Some(seq);
+                Blocage::Conflit
+            }
+            409 if du_contrat => Blocage::Conflit,
+            401 if du_contrat => Blocage::Revoque,
+            200 | 400 | 401 | 409 => {
+                return Ok(Issue::Remise("réponse inattendue du serveur".to_owned()));
+            }
+            s @ (408 | 429 | 500..) => {
+                return Ok(Issue::Remise(format!("le serveur a répondu {s}")));
+            }
+            s => return Ok(Issue::Refus(s)),
         };
         etat.blocage = Some(blocage);
         etat::enregistrer(dossier, etat).map_err(ErreurEtat::Ecriture)?;
@@ -168,8 +187,8 @@ fn journaliser(dossier: &Path, seq: u64, hash: &Sha256Hex) -> io::Result<()> {
     let chemin = dossier.join("sent.log");
     let aujourd_hui = OffsetDateTime::now_utc().date();
     let limite = aujourd_hui.saturating_sub(Duration::days(90)).to_string();
-    let ancien = match fs::read_to_string(&chemin) {
-        Ok(s) => s,
+    let ancien = match fs::read(&chemin) {
+        Ok(o) => String::from_utf8_lossy(&o).into_owned(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
@@ -182,20 +201,52 @@ fn journaliser(dossier: &Path, seq: u64, hash: &Sha256Hex) -> io::Result<()> {
     etat::ecrire_atomique(&chemin, journal.as_bytes())
 }
 
+/// Jour du dernier envoi accepté, d'après `sent.log`.
+pub fn dernier_accepte(dossier: &Path) -> Option<String> {
+    let journal = fs::read(dossier.join("sent.log")).ok()?;
+    let journal = String::from_utf8_lossy(&journal);
+    let jour = journal.lines().last()?.rsplit(' ').next()?;
+    releve::Jour::try_from(jour).ok().map(String::from)
+}
+
 /// Oublie la chaîne précédente : un nouveau `login` crée une nouvelle machine
-/// (AD-20), et l'historique local lui sera renvoyé.
-pub fn repartir_de_zero(dossier: &Path, etat: &mut Etat) -> io::Result<()> {
+/// (AD-20), et l'historique local lui sera renvoyé. Les relevés jamais acceptés
+/// sont repris : leurs transcripts ont pu être purgés depuis. Rend le nombre
+/// d'envois qui n'ont pas pu l'être.
+pub fn repartir_de_zero(dossier: &Path, etat: &mut Etat) -> io::Result<usize> {
+    let seqs = en_attente(dossier)?;
+    let mut reprise = std::mem::take(&mut etat.reprise);
+    let mut perdus = 0;
+    for &seq in &seqs {
+        let envoi = fs::read(chemin(dossier, seq))
+            .ok()
+            .and_then(|o| serde_json::from_slice::<Envoi>(&o).ok())
+            .filter(|_| etat.refuse != Some(seq));
+        let Some(envoi) = envoi else {
+            perdus += 1;
+            continue;
+        };
+        for mut r in envoi.releves {
+            // Toutes les empreintes du jour : la nouvelle machine n'en a envoyé aucune.
+            if let Ok(deja) = etat::empreintes_envoyees(dossier, r.tool, &r.day) {
+                r.fingerprints.new.extend(deja);
+            }
+            envoi::reprendre(&mut reprise, r);
+        }
+    }
     match fs::remove_dir_all(dossier.join("sent")) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     *etat = Etat {
         installation_id: etat.installation_id.take(),
+        serveur: etat.serveur.take(),
+        reprise,
         ..Etat::default()
     };
     etat::enregistrer(dossier, etat)?;
-    for seq in en_attente(dossier)? {
+    for seq in seqs {
         fs::remove_file(chemin(dossier, seq))?;
     }
-    Ok(())
+    Ok(perdus)
 }

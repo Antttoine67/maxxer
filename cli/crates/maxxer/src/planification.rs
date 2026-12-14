@@ -12,17 +12,30 @@ use std::process::{Command, ExitCode, Stdio};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::etat::ecrire_atomique;
+use crate::etat::{ecrire_atomique, remplacer};
 
 /// Variables reprises à l'installation : la tâche et le hook n'ont pas
 /// l'environnement du terminal.
-const VARIABLES: [&str; 6] = [
-    "MAXXER_API_URL",
-    "MAXXER_DATA_DIR",
+const VARIABLES: [&str; 2] = ["MAXXER_API_URL", "MAXXER_DATA_DIR"];
+/// De même, mais ce sont des dossiers séparés par des virgules : rendus absolus,
+/// car la tâche part d'un autre dossier.
+const DOSSIERS: [&str; 4] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "GEMINI_CLI_HOME",
     "MAXXER_CURSOR_DIR",
+];
+/// Reprises si elles existent, sinon laissées telles que le système les donne.
+const RESEAU_ET_SYSTEME: [&str; 9] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "XDG_CONFIG_HOME",
 ];
 const TACHE: &str = "maxxer-sync";
 const AGENT: &str = "fr.maxxer.sync";
@@ -52,7 +65,13 @@ fn lire_reglages(dossier: &Path) -> Result<Reglages, String> {
 
 fn noter(dossier: &Path, reglages: &Reglages) -> Result<(), String> {
     let octets = serde_json::to_vec_pretty(reglages).map_err(|e| e.to_string())?;
-    ecrire_atomique(&chemin_reglages(dossier), &octets)
+    let chemin = chemin_reglages(dossier);
+    // Une adresse de proxy peut porter un mot de passe.
+    #[cfg(unix)]
+    let droits = Some(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    #[cfg(not(unix))]
+    let droits = None;
+    remplacer(&chemin.with_extension("tmp"), &chemin, &octets, droits)
         .map_err(|e| format!("écriture de planifie.json impossible : {e}"))
 }
 
@@ -83,21 +102,28 @@ pub fn installer(dossier: &Path) -> Result<(), String> {
     let mut reglages = lire_reglages(&dossier)?;
     reglages.env = VARIABLES
         .iter()
+        .chain(&RESEAU_ET_SYSTEME)
         .filter_map(|v| Some(((*v).to_owned(), std::env::var(v).ok()?)))
         .collect();
+    for v in DOSSIERS {
+        if let Ok(liste) = std::env::var(v) {
+            reglages.env.insert(v.to_owned(), absolus(&liste)?);
+        }
+    }
     reglages
         .env
         .insert("MAXXER_DATA_DIR".into(), donnees.clone());
 
     eprintln!("Tâche horaire : le système lance « maxxer sync » toutes les heures.");
     if accepte("L'installer ?") {
-        installer_tache(&programme, &donnees)?;
+        // Noté avant d'installer : `remove` nettoie même une installation ratée.
         reglages.tache = true;
         noter(&dossier, &reglages)?;
+        installer_tache(&programme, &donnees)?;
         eprintln!("Tâche horaire installée.");
     }
 
-    let cibles = settings_claude();
+    let cibles = settings_claude()?;
     for cible in &cibles {
         eprintln!(
             "Hook Claude Code : synchro à la fin de chaque session, ajoutée à {}.",
@@ -123,12 +149,38 @@ pub fn installer(dossier: &Path) -> Result<(), String> {
 }
 
 pub fn retirer(dossier: &Path) -> Result<(), String> {
-    let reglages = lire_reglages(dossier)?;
-    for cible in &reglages.hooks {
-        modifier_settings(cible, None)?;
+    let mut reglages = lire_reglages(dossier)?;
+    if reglages.hooks.is_empty() && !reglages.tache {
+        let _ = fs::remove_file(chemin_reglages(dossier));
+        eprintln!(
+            "Aucune synchro automatique notée dans {} : rien à retirer. Si tu l'as installée avec un autre MAXXER_DATA_DIR, relance avec celui-ci.",
+            dossier.display()
+        );
+        return Ok(());
     }
+    // Un retrait raté n'empêche pas les autres ; ce qui reste est gardé en note.
+    let mut erreurs = Vec::new();
+    reglages
+        .hooks
+        .retain(|cible| match modifier_settings(cible, None) {
+            Ok(()) => false,
+            Err(e) => {
+                erreurs.push(e);
+                true
+            }
+        });
     if reglages.tache {
-        retirer_tache()?;
+        match retirer_tache() {
+            Ok(()) => reglages.tache = false,
+            Err(e) => erreurs.push(e),
+        }
+    }
+    if !erreurs.is_empty() {
+        noter(dossier, &reglages)?;
+        return Err(format!(
+            "retrait incomplet, relance après correction : {}",
+            erreurs.join(" ; ")
+        ));
     }
     match fs::remove_file(chemin_reglages(dossier)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -148,7 +200,7 @@ pub fn lancer(dossier: &Path, detache: bool) -> ExitCode {
         let programme = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut commande = Command::new(programme);
         commande.args(["sync", "--quiet"]);
-        for v in VARIABLES {
+        for v in VARIABLES.iter().chain(&DOSSIERS) {
             commande.env_remove(v);
         }
         commande.envs(&reglages.env);
@@ -182,48 +234,85 @@ pub fn lancer(dossier: &Path, detache: bool) -> ExitCode {
 // Hook Claude Code
 // ---------------------------------------------------------------------------
 
+/// Dossiers séparés par des virgules, rendus absolus.
+fn absolus(liste: &str) -> Result<String, String> {
+    let chemins: Result<Vec<String>, String> = liste
+        .split(',')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| {
+            let absolu = std::path::absolute(d).map_err(|e| e.to_string())?;
+            Ok(absolu.to_string_lossy().into_owned())
+        })
+        .collect();
+    Ok(chemins?.join(","))
+}
+
 /// Les `settings.json` des dossiers Claude Code de ce système.
-fn settings_claude() -> Vec<PathBuf> {
+fn settings_claude() -> Result<Vec<PathBuf>, String> {
     let dossiers: Vec<PathBuf> = match std::env::var("CLAUDE_CONFIG_DIR") {
-        Ok(v) if !v.is_empty() => v.split(',').map(|d| PathBuf::from(d.trim())).collect(),
+        Ok(v) if !v.is_empty() => absolus(&v)?.split(',').map(PathBuf::from).collect(),
         _ => directories::BaseDirs::new()
             .map(|b| b.home_dir().join(".claude"))
             .into_iter()
             .collect(),
     };
-    dossiers
+    Ok(dossiers
         .into_iter()
         .filter(|d| d.is_dir())
         // Sous WSL, un Claude Code Windows ne peut pas lancer ce programme.
         .filter(|d| !(cfg!(target_os = "linux") && d.starts_with("/mnt")))
         .map(|d| d.join("settings.json"))
-        .collect()
+        .collect())
 }
 
 /// Retire nos hooks de `SessionEnd` puis ajoute `commande` s'il y en a une.
 /// Tout le reste est gardé, dans le même ordre ; un fichier qui n'est pas du
 /// JSON n'est pas touché.
 fn modifier_settings(chemin: &Path, commande: Option<&str>) -> Result<(), String> {
-    let illisible = || format!("{} non reconnu : laissé tel quel", chemin.display());
-    let mut racine: Value = match fs::read(chemin) {
-        Ok(o) => serde_json::from_slice(&o).map_err(|_| illisible())?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match commande {
-            Some(_) => json!({}),
-            None => return Ok(()),
-        },
-        Err(e) => return Err(format!("lecture de {} impossible : {e}", chemin.display())),
+    let lire = || match fs::read(chemin) {
+        Ok(o) => Ok(Some(o)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("lecture de {} impossible : {e}", chemin.display())),
     };
-    let objet = racine.as_object_mut().ok_or_else(illisible)?;
+    let ecriture = |e| format!("écriture de {} impossible : {e}", chemin.display());
+    // Claude Code ou l'utilisateur peut écrire pendant ce temps : on recommence.
+    for _ in 0..5 {
+        let avant = lire()?;
+        if avant.is_none() && commande.is_none() {
+            return Ok(());
+        }
+        let octets = nouveaux_settings(avant.as_deref(), commande)
+            .ok_or_else(|| format!("{} non reconnu : laissé tel quel", chemin.display()))?;
+        // Un lien symbolique et les droits du fichier sont conservés.
+        let cible = fs::canonicalize(chemin).unwrap_or_else(|_| chemin.to_owned());
+        let droits = fs::metadata(&cible).map(|m| m.permissions()).ok();
+        let temporaire = cible.with_extension(format!("maxxer-{}.tmp", std::process::id()));
+        if lire()? == avant {
+            return remplacer(&temporaire, &cible, &octets, droits).map_err(ecriture);
+        }
+    }
+    Err(format!(
+        "{} change sans arrêt : laissé tel quel, réessaie",
+        chemin.display()
+    ))
+}
+
+/// Contenu modifié ; `None` si l'ancien n'a pas la forme attendue.
+fn nouveaux_settings(avant: Option<&[u8]>, commande: Option<&str>) -> Option<Vec<u8>> {
+    let mut racine: Value = match avant {
+        Some(o) => serde_json::from_slice(o).ok()?,
+        None => json!({}),
+    };
+    let objet = racine.as_object_mut()?;
     let hooks = objet
         .entry("hooks")
         .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or_else(illisible)?;
+        .as_object_mut()?;
     let groupes = hooks
         .entry("SessionEnd")
         .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .ok_or_else(illisible)?;
+        .as_array_mut()?;
     groupes.retain_mut(|g| {
         let Some(liste) = g.get_mut("hooks").and_then(Value::as_array_mut) else {
             return true;
@@ -246,18 +335,9 @@ fn modifier_settings(chemin: &Path, commande: Option<&str>) -> Result<(), String
     if hooks.is_empty() {
         objet.shift_remove("hooks");
     }
-
-    let mut octets = serde_json::to_vec_pretty(&racine).map_err(|e| e.to_string())?;
+    let mut octets = serde_json::to_vec_pretty(&racine).ok()?;
     octets.push(b'\n');
-    // Un lien symbolique et les droits du fichier sont conservés.
-    let cible = fs::canonicalize(chemin).unwrap_or_else(|_| chemin.to_owned());
-    let droits = fs::metadata(&cible).map(|m| m.permissions()).ok();
-    ecrire_atomique(&cible, &octets)
-        .and_then(|()| match droits {
-            Some(d) => fs::set_permissions(&cible, d),
-            None => Ok(()),
-        })
-        .map_err(|e| format!("écriture de {} impossible : {e}", chemin.display()))
+    Some(octets)
 }
 
 // ---------------------------------------------------------------------------
@@ -300,26 +380,20 @@ fn ecrire(chemin: &Path, texte: &str) -> Result<(), String> {
         .map_err(|e| format!("écriture de {} impossible : {e}", chemin.display()))
 }
 
-fn installer_tache(programme: &str, donnees: &str) -> Result<(), String> {
-    if cfg!(windows) {
-        let action = format!("\"{programme}\" planifie \"{donnees}\"");
-        executer(
-            "schtasks",
-            &[
-                "/Create", "/F", "/SC", "HOURLY", "/TN", TACHE, "/TR", &action,
-            ],
-        )
-    } else if cfg!(target_os = "macos") {
-        let xml = |t: &str| {
-            t.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-        };
-        let chemin = fichier_launchd()?;
-        ecrire(
-            &chemin,
-            &format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
+/// Commande de la tâche Windows.
+fn action_windows(programme: &str, donnees: &str) -> String {
+    format!("\"{programme}\" planifie \"{donnees}\"")
+}
+
+/// Agent launchd (macOS).
+fn plist(programme: &str, donnees: &str) -> String {
+    let xml = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>Label</key><string>{AGENT}</string>
   <key>ProgramArguments</key>
@@ -327,27 +401,55 @@ fn installer_tache(programme: &str, donnees: &str) -> Result<(), String> {
   <key>StartInterval</key><integer>3600</integer>
 </dict></plist>
 "#,
-                xml(programme),
-                xml(donnees)
-            ),
-        )?;
-        executer("launchctl", &["load", "-w", &citable(&chemin)?])
+        xml(programme),
+        xml(donnees)
+    )
+}
+
+/// Service systemd lancé par [`MINUTEUR`].
+fn service(programme: &str, donnees: &str) -> String {
+    // `%` est un préfixe de substitution pour systemd.
+    let systemd = |t: &str| t.replace('\\', "\\\\").replace('%', "%%");
+    format!(
+        "[Unit]\nDescription=maxxer sync\n\n[Service]\nType=oneshot\nExecStart=\"{}\" planifie \"{}\"\n",
+        systemd(programme),
+        systemd(donnees)
+    )
+}
+
+const MINUTEUR: &str = "[Unit]\nDescription=maxxer sync toutes les heures\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\n";
+
+fn installer_tache(programme: &str, donnees: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        executer(
+            "schtasks",
+            &[
+                "/Create",
+                "/F",
+                "/SC",
+                "HOURLY",
+                "/TN",
+                TACHE,
+                "/TR",
+                &action_windows(programme, donnees),
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        let chemin = fichier_launchd()?;
+        let texte = citable(&chemin)?;
+        // Un agent déjà chargé garderait l'ancien programme ou dossier.
+        if chemin.is_file() {
+            let _ = executer("launchctl", &["unload", &texte]);
+        }
+        ecrire(&chemin, &plist(programme, donnees))?;
+        executer("launchctl", &["load", "-w", &texte])
     } else {
-        // `%` est un préfixe de substitution pour systemd.
-        let systemd = |t: &str| t.replace('\\', "\\\\").replace('%', "%%");
         let dossier = dossier_systemd()?;
         ecrire(
             &dossier.join(format!("{TACHE}.service")),
-            &format!(
-                "[Unit]\nDescription=maxxer sync\n\n[Service]\nType=oneshot\nExecStart=\"{}\" planifie \"{}\"\n",
-                systemd(programme),
-                systemd(donnees)
-            ),
+            &service(programme, donnees),
         )?;
-        ecrire(
-            &dossier.join(format!("{TACHE}.timer")),
-            "[Unit]\nDescription=maxxer sync toutes les heures\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\n",
-        )?;
+        ecrire(&dossier.join(format!("{TACHE}.timer")), MINUTEUR)?;
         executer("systemctl", &["--user", "daemon-reload"])?;
         executer(
             "systemctl",
@@ -357,6 +459,12 @@ fn installer_tache(programme: &str, donnees: &str) -> Result<(), String> {
 }
 
 fn retirer_tache() -> Result<(), String> {
+    // Les fichiers partent même si le système ne connaît pas ou plus la tâche.
+    let avertir = |r: Result<(), String>| {
+        if let Err(e) = r {
+            eprintln!("maxxer : arrêt de la tâche : {e}");
+        }
+    };
     let supprimer = |chemin: &Path| match fs::remove_file(chemin) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
             Err(format!("suppression impossible : {e}"))
@@ -364,24 +472,70 @@ fn retirer_tache() -> Result<(), String> {
         _ => Ok(()),
     };
     if cfg!(windows) {
+        // Déjà supprimée à la main : rien à faire.
+        if executer("schtasks", &["/Query", "/TN", TACHE]).is_err() {
+            return Ok(());
+        }
         executer("schtasks", &["/Delete", "/F", "/TN", TACHE])
     } else if cfg!(target_os = "macos") {
         let chemin = fichier_launchd()?;
         if chemin.is_file() {
-            executer("launchctl", &["unload", "-w", &citable(&chemin)?])?;
+            avertir(executer("launchctl", &["unload", "-w", &citable(&chemin)?]));
         }
         supprimer(&chemin)
     } else {
         let dossier = dossier_systemd()?;
         let minuteur = dossier.join(format!("{TACHE}.timer"));
         if minuteur.is_file() {
-            executer(
+            avertir(executer(
                 "systemctl",
                 &["--user", "disable", "--now", "maxxer-sync.timer"],
-            )?;
+            ));
         }
         supprimer(&minuteur)?;
         supprimer(&dossier.join(format!("{TACHE}.service")))?;
-        executer("systemctl", &["--user", "daemon-reload"])
+        avertir(executer("systemctl", &["--user", "daemon-reload"]));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAMME: &str = "/opt/a b&c/50%/maxxer";
+    const DONNEES: &str = "/home/x/données <1>";
+
+    #[test]
+    fn agent_launchd() {
+        let p = plist(PROGRAMME, DONNEES);
+        assert!(p.contains("<string>/opt/a b&amp;c/50%/maxxer</string><string>planifie</string><string>/home/x/données &lt;1&gt;</string>"));
+        assert!(p.contains("<key>StartInterval</key><integer>3600</integer>"));
+        assert!(p.contains("<key>Label</key><string>fr.maxxer.sync</string>"));
+    }
+
+    #[test]
+    fn unites_systemd() {
+        let s = service(PROGRAMME, DONNEES);
+        assert!(
+            s.contains("ExecStart=\"/opt/a b&c/50%%/maxxer\" planifie \"/home/x/données <1>\"\n")
+        );
+        assert!(s.contains("Type=oneshot"));
+        assert!(MINUTEUR.contains("OnCalendar=hourly") && MINUTEUR.contains("timers.target"));
+    }
+
+    #[test]
+    fn tache_windows() {
+        assert_eq!(
+            action_windows(r"C:\a b\maxxer.exe", r"C:\d"),
+            r#""C:\a b\maxxer.exe" planifie "C:\d""#
+        );
+    }
+
+    #[test]
+    fn dossiers_rendus_absolus() {
+        let ici = std::env::current_dir().unwrap();
+        let attendu = format!("{},{}", ici.join("a").display(), ici.join("b").display());
+        assert_eq!(absolus("a, b,").unwrap(), attendu);
     }
 }

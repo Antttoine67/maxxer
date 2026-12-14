@@ -54,13 +54,19 @@ impl Serveur {
         let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(30)));
+            .timeout_connect(Some(Duration::from_secs(30)))
+            // Un envoi de 1 Mio doit passer sur une ligne lente.
+            .timeout_global(Some(Duration::from_secs(300)));
         // En clair, rien ne doit passer par un proxy.
         if boucle_locale(&base) {
             config = config.proxy(None);
         }
         let agent = config.build().into();
         Ok(Some(Serveur { base, agent }))
+    }
+
+    pub fn adresse(&self) -> &str {
+        &self.base
     }
 
     /// POST JSON. L'erreur ne cite ni l'adresse ni le jeton.
@@ -128,6 +134,12 @@ impl Cursor {
         let corps = reponse.body_mut().read_to_vec().map_err(injoignable)?;
         Ok(Reponse { statut, corps })
     }
+}
+
+/// Code d'erreur du contrat : `{"error": "…"}` ou `{"error": {"code": "…"}}`.
+pub fn code_erreur(corps: &Value) -> Option<&str> {
+    let e = &corps["error"];
+    e.as_str().or_else(|| e["code"].as_str())
 }
 
 /// Corps JSON d'une réponse ; `null` s'il est illisible.

@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use releve::{
-    Empreinte128, Jour, MAX_MODELES, MAX_TOKENS, Modele, Outil, Releve, Semver, UsageModele,
+    Empreinte128, Jour, MAX_TOKENS, Modele, Outil, Releve, Semver, UsageModele, plafonner_modeles,
     trier_versions,
 };
 use time::OffsetDateTime;
@@ -25,24 +25,27 @@ pub(crate) struct Instant {
 }
 
 impl Instant {
-    fn de(t: OffsetDateTime) -> Self {
-        let t = t.to_offset(time::UtcOffset::UTC);
-        Instant {
+    /// `None` si la date sort du calendrier une fois ramenée en UTC.
+    fn de(t: OffsetDateTime) -> Option<Self> {
+        let t = t.checked_to_offset(time::UtcOffset::UTC)?;
+        Some(Instant {
             jour: (t.year(), t.month() as u8, t.day()),
             heure: t.hour(),
             minute: t.minute(),
             unix: t.unix_timestamp(),
-        }
+        })
     }
 
     pub fn de_rfc3339(texte: &str) -> Option<Self> {
-        OffsetDateTime::parse(texte, &Rfc3339).ok().map(Self::de)
+        OffsetDateTime::parse(texte, &Rfc3339)
+            .ok()
+            .and_then(Self::de)
     }
 
     pub fn de_unix(secondes: i64) -> Option<Self> {
         OffsetDateTime::from_unix_timestamp(secondes)
             .ok()
-            .map(Self::de)
+            .and_then(Self::de)
     }
 
     /// Date de modification du fichier, dernier recours pour dater.
@@ -50,7 +53,7 @@ impl Instant {
         fs::metadata(chemin)
             .and_then(|m| m.modified())
             .ok()
-            .map(|t| Self::de(OffsetDateTime::from(t)))
+            .and_then(|t| Self::de(OffsetDateTime::from(t)))
     }
 }
 
@@ -124,35 +127,79 @@ pub(crate) fn dossier_personnel() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Ajoute à `out` les fichiers retenus par `garder`, sous-dossiers compris.
-pub(crate) fn lister(
-    dossier: &Path,
-    garder: &dyn Fn(&Path) -> bool,
-    out: &mut Vec<PathBuf>,
-) -> io::Result<()> {
-    let entrees = match fs::read_dir(dossier) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for entree in entrees {
-        let entree = entree?;
-        let type_ = match entree.file_type() {
-            Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        let chemin = entree.path();
-        if type_.is_dir() {
-            lister(&chemin, garder, out)?;
-        } else if type_.is_file() && garder(&chemin) {
-            out.push(chemin);
-        }
-    }
-    Ok(())
+/// Fichiers trouvés par [`Liste::ajouter`].
+#[derive(Default)]
+pub(crate) struct Liste {
+    pub fichiers: Vec<PathBuf>,
+    /// Fichiers et dossiers illisibles, sautés.
+    pub illisibles: usize,
+    /// Chemins réels déjà vus : ni boucle ni doublon avec les liens symboliques.
+    vus: HashSet<PathBuf>,
 }
 
+impl Liste {
+    /// Ajoute les fichiers retenus par `garder`, sous-dossiers et liens compris.
+    /// Un élément illisible est compté, sans arrêter le reste.
+    pub fn ajouter(&mut self, dossier: &Path, garder: &dyn Fn(&Path) -> bool) {
+        let entrees = match fs::canonicalize(dossier).and_then(|reel| {
+            if self.vus.insert(reel) {
+                fs::read_dir(dossier).map(Some)
+            } else {
+                Ok(None)
+            }
+        }) {
+            Ok(Some(e)) => e,
+            Ok(None) => return,
+            Err(e) => return self.noter(&e),
+        };
+        for entree in entrees {
+            let chemin = match entree {
+                Ok(e) => e.path(),
+                Err(e) => {
+                    self.noter(&e);
+                    continue;
+                }
+            };
+            // `metadata` suit les liens.
+            match fs::metadata(&chemin) {
+                Ok(m) if m.is_dir() => self.ajouter(&chemin, garder),
+                Ok(m) if m.is_file() && garder(&chemin) => match fs::canonicalize(&chemin) {
+                    Ok(reel) => {
+                        if self.vus.insert(reel) {
+                            self.fichiers.push(chemin);
+                        }
+                    }
+                    Err(e) => self.noter(&e),
+                },
+                Ok(_) => {}
+                Err(e) => self.noter(&e),
+            }
+        }
+    }
+
+    /// Un fichier disparu (purgé, lien mort) n'est pas une erreur.
+    pub fn noter(&mut self, erreur: &io::Error) {
+        if erreur.kind() != io::ErrorKind::NotFound {
+            self.illisibles += 1;
+        }
+    }
+
+    /// Prévient sans citer de chemin.
+    pub fn signaler(&self, outil: &str) {
+        if self.illisibles > 0 {
+            eprintln!(
+                "maxxer : {outil} : {} fichier(s) ou dossier(s) illisible(s), ignoré(s).",
+                self.illisibles
+            );
+        }
+    }
+}
+
+/// Rien avant 2000 : le serveur refuserait tout l'envoi (horloge ou date fausse).
 fn jour_de(j: JourCle) -> Option<Jour> {
+    if j.0 < 2000 {
+        return None;
+    }
     Jour::try_from(format!("{:04}-{:02}-{:02}", j.0, j.1, j.2)).ok()
 }
 
@@ -255,7 +302,7 @@ pub(crate) fn assembler(
 
     for (j, r) in par_jour.iter_mut() {
         if let Some(m) = modeles.remove(j) {
-            r.models = m.into_values().take(MAX_MODELES).collect();
+            r.models = plafonner_modeles(m, &BTreeSet::new());
         }
         if let Some(e) = empreintes.remove(j) {
             r.fingerprints.new = e.into_iter().collect();

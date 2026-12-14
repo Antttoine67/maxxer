@@ -15,6 +15,12 @@ const INTERDITS: &[&str] = &[
     "curl",
     "isahc",
     "tokio",
+    "minreq",
+    "attohttpc",
+    "openssl-sys",
+    "boring",
+    "surf",
+    "socket2",
 ];
 
 #[test]

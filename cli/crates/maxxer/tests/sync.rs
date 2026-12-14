@@ -30,7 +30,12 @@ fn pilotable() -> (Serveur, Arc<Mutex<u16>>) {
     let s = Serveur::nouveau(move |r| match *m.lock().unwrap() {
         0 => accepte(&r.corps),
         1 => None,
-        statut => Some((statut, "{}".to_owned())),
+        // Au-delà de 1000 : le même statut sans le code d'erreur du contrat.
+        statut @ 1001.. => Some((statut - 1000, "<html>".to_owned())),
+        statut => Some((
+            statut,
+            json!({ "error": { "code": "code-du-contrat" } }).to_string(),
+        )),
     });
     (s, mode)
 }
@@ -344,4 +349,198 @@ fn fichier_de_file_abime_bloque_jusqu_au_login() {
     let sortie = sync(&nominal(), &d.0, &s);
     assert!(!sortie.status.success());
     assert!(texte(&sortie.stderr).contains("maxxer login"));
+}
+
+fn etat(donnees: &Path) -> Value {
+    serde_json::from_slice(&fs::read(donnees.join("state.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn un_proxy_ne_bloque_pas_la_chaine() {
+    for statut in [1400, 1401, 1409] {
+        let d = connectee("proxy");
+        let (s, mode) = pilotable();
+        *mode.lock().unwrap() = statut;
+        ok(sync(&nominal(), &d.0, &s));
+        assert_eq!(en_file(&d.0), ["1.json"]);
+        *mode.lock().unwrap() = 0;
+        ok(sync(&nominal(), &d.0, &s));
+        assert!(en_file(&d.0).is_empty(), "statut {statut}");
+    }
+}
+
+#[test]
+fn une_erreur_definitive_se_voit_meme_en_silence() {
+    for statut in [302, 403, 404, 413] {
+        let d = connectee("definitive");
+        let (s, mode) = pilotable();
+        *mode.lock().unwrap() = statut;
+        let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &["sync", "--quiet"]);
+        assert!(!sortie.status.success());
+        assert!(texte(&sortie.stderr).contains(&statut.to_string()));
+        assert_eq!(en_file(&d.0), ["1.json"]);
+
+        // La commande suivante le rappelle, une synchro réussie l'efface.
+        let rappel = ok(maxxer(&nominal(), &d.0, None, &["inspect"]));
+        assert!(texte(&rappel.stderr).contains("dernière synchro a échoué"));
+        *mode.lock().unwrap() = 0;
+        ok(sync(&nominal(), &d.0, &s));
+        let apres = ok(maxxer(&nominal(), &d.0, None, &["inspect"]));
+        assert!(!texte(&apres.stderr).contains("échoué"));
+    }
+}
+
+#[test]
+fn refus_de_http_hors_de_la_machine() {
+    let d = connectee("http");
+    let sortie = maxxer(&nominal(), &d.0, Some("http://maxxer.invalid"), &["sync"]);
+    assert!(!sortie.status.success());
+    assert!(texte(&sortie.stderr).contains("https://"));
+    assert!(en_file(&d.0).is_empty());
+}
+
+#[test]
+fn le_jeton_ne_part_pas_vers_un_autre_serveur() {
+    let d = connectee("deux-serveurs");
+    let ((a, _), (b, _)) = (pilotable(), pilotable());
+    ok(sync(&nominal(), &d.0, &a));
+    let sortie = sync(&nominal(), &d.0, &b);
+    assert!(!sortie.status.success());
+    assert!(texte(&sortie.stderr).contains("maxxer login"));
+    assert!(b.recues().is_empty());
+}
+
+#[test]
+fn etat_plus_recent_refuse_et_intact() {
+    let d = connectee("version-2");
+    let contenu = r#"{"state_version":2,"next_seq":"autre forme"}"#;
+    fs::write(d.0.join("state.json"), contenu).unwrap();
+    let (s, _) = pilotable();
+    for commande in ["inspect", "sync", "login"] {
+        let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &[commande]);
+        assert!(!sortie.status.success(), "{commande}");
+        assert!(texte(&sortie.stderr).contains("mets maxxer à jour"));
+        assert_eq!(fs::read_to_string(d.0.join("state.json")).unwrap(), contenu);
+    }
+    assert!(s.recues().is_empty());
+}
+
+#[test]
+fn empreintes_tronquees_bloquent_jusqu_au_login() {
+    let d = connectee("tronquees");
+    let (s, _) = pilotable();
+    let dossier = d.0.join("sent/claude_code");
+    fs::create_dir_all(&dossier).unwrap();
+    fs::write(dossier.join("2026-11-20.fp"), "abc").unwrap();
+    let sortie = sync(&nominal(), &d.0, &s);
+    assert!(!sortie.status.success());
+    assert!(texte(&sortie.stderr).contains("maxxer login"));
+    assert_eq!(etat(&d.0)["blocage"], "conflit");
+}
+
+#[test]
+fn journal_abime_ne_retient_pas_la_file() {
+    let d = connectee("journal");
+    let (s, _) = pilotable();
+    fs::write(d.0.join("sent.log"), [0xff, 0xfe, b'\n']).unwrap();
+    ok(sync(&nominal(), &d.0, &s));
+    assert!(en_file(&d.0).is_empty());
+}
+
+/// Les transcripts sont purgés entre le blocage et le nouveau `login` : les
+/// relevés de la file partent quand même, avec toutes les empreintes du jour.
+#[test]
+fn login_apres_blocage_reprend_la_file() {
+    for (statut, repris) in [(401, true), (409, true), (400, false)] {
+        let (d, c) = (connectee("reprise"), Temp::nouveau("reprise-claude"));
+        let panne = Arc::new(Mutex::new(0));
+        let p = Arc::clone(&panne);
+        let s = Serveur::nouveau(move |r| match (r.route.as_str(), *p.lock().unwrap()) {
+            ("/api/v1/device/code", _) => Some((
+                200,
+                json!({ "device_code": "x", "user_code": "Y",
+                    "verification_uri": "https://m.example", "interval": 1, "expires_in": 60 })
+                .to_string(),
+            )),
+            ("/api/v1/device/token", _) => {
+                Some((200, json!({ "access_token": "neuf" }).to_string()))
+            }
+            (_, 0) => accepte(&r.corps),
+            (_, code) => Some((code, json!({ "error": { "code": "x" } }).to_string())),
+        });
+        transcrire(&c.0, "a", "2026-11-20", 2);
+        ok(sync(&c.0, &d.0, &s));
+        *panne.lock().unwrap() = statut;
+        transcrire(&c.0, "b", "2026-11-20", 3);
+        assert!(!sync(&c.0, &d.0, &s).status.success());
+
+        fs::remove_dir_all(c.0.join("projects")).unwrap();
+        *panne.lock().unwrap() = 0;
+        let login = ok(maxxer(&c.0, &d.0, Some(&s.url), &["login"]));
+        assert_eq!(
+            texte(&login.stderr).contains("n'ont pas pu être repris"),
+            !repris
+        );
+        let avant = s.recues().len();
+        let montre = ok(maxxer(&c.0, &d.0, None, &["inspect"])).stdout;
+        ok(sync(&c.0, &d.0, &s));
+        let apres = s.recues().split_off(avant);
+        if !repris {
+            assert!(apres.is_empty(), "un relevé refusé ne repart pas");
+            continue;
+        }
+        assert_eq!(apres.len(), 1, "statut {statut}");
+        assert_eq!(apres[0].corps, montre);
+        let e: Value = serde_json::from_slice(&apres[0].corps).unwrap();
+        assert_eq!(e["seq"], 1);
+        assert_eq!(e["releves"][0]["assistant_messages"], 5);
+        let nouvelles = e["releves"][0]["fingerprints"]["new"].as_array();
+        assert_eq!(nouvelles.unwrap().len(), 5);
+        assert!(etat(&d.0).get("reprise").is_none());
+        // Une seule fois.
+        ok(sync(&c.0, &d.0, &s));
+        assert_eq!(s.recues().len(), avant + 1);
+    }
+}
+
+/// `sent/` purgé : un jour inchangé ne renvoie pas ses empreintes.
+#[test]
+fn jour_inchange_apres_purge_des_empreintes() {
+    let d = connectee("purge-fp");
+    let (s, _) = pilotable();
+    ok(sync(&nominal(), &d.0, &s));
+    fs::remove_dir_all(d.0.join("sent")).unwrap();
+    ok(sync(&nominal(), &d.0, &s));
+    assert_eq!(s.recues().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn un_fichier_illisible_n_arrete_pas_le_reste() {
+    use std::os::unix::fs::PermissionsExt;
+    let (d, c) = (connectee("illisible"), Temp::nouveau("illisible-claude"));
+    let (s, _) = pilotable();
+    transcrire(&c.0, "a", "2026-11-20", 2);
+    transcrire(&c.0, "b", "2026-11-21", 2);
+    let b = c.0.join("projects/p/b.jsonl");
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&b).is_ok() {
+        return; // root lit tout
+    }
+    let sortie = ok(sync(&c.0, &d.0, &s));
+    assert!(texte(&sortie.stderr).contains("1 fichier(s)"));
+    assert_eq!(envois(&s)[0]["releves"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn dossier_de_donnees_prive_a_la_creation() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Temp::nouveau("prive");
+    let donnees = d.0.join("donnees");
+    let (s, _) = pilotable();
+    // Échoue après avoir créé le dossier : le faux serveur n'a pas de login.
+    let _ = maxxer(&nominal(), &donnees, Some(&s.url), &["login"]);
+    let mode = fs::metadata(&donnees).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
 }

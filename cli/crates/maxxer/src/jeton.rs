@@ -18,6 +18,10 @@ pub enum Rangement {
 pub trait Magasin {
     fn lire(&self) -> Result<Option<String>, String>;
     fn ranger(&self, jeton: &str) -> Result<Rangement, String>;
+    /// Le jeton est-il dans un fichier, faute de trousseau ?
+    fn en_fichier(&self) -> bool {
+        false
+    }
 }
 
 pub struct Systeme {
@@ -72,7 +76,20 @@ fn entree() -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, COMPTE)
 }
 
+fn inaccessible(erreur: &keyring::Error) -> String {
+    let remede = if cfg!(target_os = "linux") {
+        " Déverrouille-le. S'il n'existe plus sur ce système, supprime le fichier « trousseau » du dossier de données de maxxer, puis refais maxxer login."
+    } else {
+        ""
+    };
+    format!("trousseau du système inaccessible : {erreur}.{remede}")
+}
+
 impl Magasin for Systeme {
+    fn en_fichier(&self) -> bool {
+        REPLI && self.fichier.exists()
+    }
+
     fn lire(&self) -> Result<Option<String>, String> {
         if REPLI {
             match fs::read_to_string(&self.fichier) {
@@ -90,7 +107,7 @@ impl Magasin for Systeme {
             // Linux sans service de secrets : pas de trousseau, donc pas de jeton.
             // Avec le témoin, le trousseau est seulement verrouillé ou hors de portée.
             Err(_) if cfg!(target_os = "linux") && !self.temoin.exists() => Ok(None),
-            Err(e) => Err(format!("trousseau du système inaccessible : {e}")),
+            Err(e) => Err(inaccessible(&e)),
         }
     }
 
@@ -98,15 +115,19 @@ impl Magasin for Systeme {
         if !self.fichier_seul {
             match entree().and_then(|e| e.set_password(jeton)) {
                 Ok(()) => {
-                    let _ = fs::remove_file(&self.fichier);
+                    // `lire` préfère ce fichier : un ancien jeton masquerait le nouveau.
+                    match fs::remove_file(&self.fichier) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                            return Err(format!("suppression de l'ancien jeton impossible : {e}"));
+                        }
+                        _ => {}
+                    }
                     fs::write(&self.temoin, b"")
                         .map_err(|e| format!("écriture impossible : {e}"))?;
                     return Ok(Rangement::Trousseau);
                 }
                 Err(e) if !cfg!(target_os = "linux") || self.temoin.exists() => {
-                    return Err(format!(
-                        "rangement du jeton dans le trousseau impossible : {e}"
-                    ));
+                    return Err(inaccessible(&e));
                 }
                 Err(_) => {}
             }

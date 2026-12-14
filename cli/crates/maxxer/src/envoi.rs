@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use releve::{
-    Arch, Client, Empreinte128, Envoi, Jour, MAX_EMPREINTES, MAX_RELEVES, Os, Releve, SchemaV1,
-    Semver, Sha256Hex, fusion_max,
+    Arch, Client, Empreinte128, Envoi, Jour, MAX_EMPREINTES, MAX_RELEVES, Os, Outil, Releve,
+    SchemaV1, Semver, Sha256Hex, fusion_max,
 };
 
 use crate::etat::{self, ErreurEtat, Etat};
@@ -38,10 +38,10 @@ pub fn construire(
     actuels: Vec<Releve>,
     etat: &Etat,
     dossier: Option<&Path>,
-    filtre_jour: Option<&Jour>,
+    filtre: Filtre,
     client: Client,
 ) -> Result<Option<Envoi>, ErreurEtat> {
-    let premier = decouper(actuels, etat, dossier, filtre_jour, &client)?
+    let premier = decouper(actuels, etat, dossier, filtre, &client)?
         .into_iter()
         .next();
     Ok(premier.map(|releves| envoi(etat.next_seq, etat.last_hash, client, releves)))
@@ -62,6 +62,37 @@ pub fn envoi(
     }
 }
 
+/// Limite un envoi à un jour ou à un outil (`inspect`).
+#[derive(Default, Clone, Copy)]
+pub struct Filtre<'a> {
+    pub jour: Option<&'a Jour>,
+    pub outil: Option<Outil>,
+}
+
+/// Fusionne `r` dans la liste : maximum des compteurs et union des empreintes si
+/// ce (jour, outil) y est déjà.
+pub fn reprendre(releves: &mut Vec<Releve>, mut r: Releve) {
+    let Some(connu) = releves
+        .iter_mut()
+        .find(|c| c.day == r.day && c.tool == r.tool)
+    else {
+        r.fingerprints.new.sort_unstable();
+        r.fingerprints.new.dedup();
+        releves.push(r);
+        return;
+    };
+    let mut empreintes = std::mem::take(&mut connu.fingerprints.new);
+    empreintes.append(&mut r.fingerprints.new);
+    empreintes.sort_unstable();
+    empreintes.dedup();
+    if let Some(f) = fusion_max(&r, connu) {
+        *connu = f;
+    } else {
+        *connu = r;
+    }
+    connu.fingerprints.new = empreintes;
+}
+
 /// Tout ce qui doit partir, réparti en envois d'au plus 64 relevés et 1 Mio,
 /// du plus ancien au plus récent. Un relevé trop gros à lui seul est scindé :
 /// même jour, mêmes cumuls, empreintes réparties sur des envois successifs.
@@ -69,27 +100,43 @@ pub fn decouper(
     mut actuels: Vec<Releve>,
     etat: &Etat,
     dossier: Option<&Path>,
-    filtre_jour: Option<&Jour>,
+    filtre: Filtre,
     client: &Client,
 ) -> Result<Vec<Vec<Releve>>, ErreurEtat> {
+    for r in &etat.reprise {
+        reprendre(&mut actuels, r.clone());
+    }
+    actuels.retain(|r| {
+        filtre.jour.is_none_or(|j| *j == r.day) && filtre.outil.is_none_or(|o| o == r.tool)
+    });
     actuels.sort_by(|a, b| a.day.cmp(&b.day).then(a.tool.cmp(&b.tool)));
 
     let mut lots = Vec::new();
     let mut lot: Vec<Releve> = Vec::new();
     for mut r in actuels {
-        if filtre_jour.is_some_and(|j| *j != r.day) {
-            continue;
-        }
+        let mut deja_vide = true;
         if let Some(d) = dossier {
             let deja = etat::empreintes_envoyees(d, r.tool, &r.day)?;
             r.fingerprints.new.retain(|e| !deja.contains(e));
+            deja_vide = deja.is_empty();
         }
         let ancien = etat.last_sent.get(&r.tool).and_then(|m| m.get(&r.day));
         let mut r = match ancien {
-            Some(a) => match fusion_max(a, &r) {
-                Some(f) => f,
-                None => continue,
-            },
+            Some(a) => {
+                // Un jour déjà envoyé sans trace dans `sent/` (purgée à 35 jours) :
+                // ses empreintes ne sont pas nouvelles, seule une hausse l'envoie.
+                let empreintes = std::mem::take(&mut r.fingerprints.new);
+                if !deja_vide {
+                    r.fingerprints.new.clone_from(&empreintes);
+                }
+                match fusion_max(a, &r) {
+                    Some(mut f) => {
+                        f.fingerprints.new = empreintes;
+                        f
+                    }
+                    None => continue,
+                }
+            }
             None => r,
         };
         let mut restantes = std::mem::take(&mut r.fingerprints.new);

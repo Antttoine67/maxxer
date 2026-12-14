@@ -14,12 +14,12 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::commun::{
-    Humain, Instant, JourCle, Reponse, Sante, Usage, assembler, dossier_personnel, dossiers_de,
-    lister,
+    Humain, Instant, JourCle, Liste, Reponse, Sante, Usage, assembler, dossier_personnel,
+    dossiers_de,
 };
 
 /// Version du parser Claude Code (`parser.version`).
-pub const PARSER_VERSION: u32 = 1;
+pub const PARSER_VERSION: u32 = 2;
 
 /// Modèle écrit par Claude Code pour ses messages internes, sans appel d'API.
 const MODELE_SYNTHETIQUE: &str = "<synthetic>";
@@ -80,25 +80,27 @@ pub fn empreinte(message_id: &str, request_id: &str) -> Empreinte128 {
 /// plus récent, avec toutes les empreintes du jour (le filtrage des empreintes
 /// déjà envoyées se fait dans le binaire).
 pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
-    let mut fichiers = Vec::new();
+    let mut liste = Liste::default();
     for racine in &emplacements.projets {
-        lister(
-            racine,
-            &|c| c.extension().is_some_and(|e| e == "jsonl"),
-            &mut fichiers,
-        )?;
+        liste.ajouter(racine, &|c| c.extension().is_some_and(|e| e == "jsonl"));
     }
+    let mut fichiers = std::mem::take(&mut liste.fichiers);
     fichiers.sort();
-    fichiers.dedup();
 
     let mut agg = Agregat::default();
     for f in &fichiers {
-        match agg.lire_fichier(f) {
-            // Fichier purgé par Claude Code entre le listage et la lecture.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            r => r?,
+        // Le dossier des projets peut lui-même être sous un `subagents`.
+        let relatif = emplacements
+            .projets
+            .iter()
+            .find_map(|p| f.strip_prefix(p).ok())
+            .unwrap_or(f);
+        let sous_agent = relatif.components().any(|c| c.as_os_str() == "subagents");
+        if let Err(e) = agg.lire_fichier(f, sous_agent) {
+            liste.noter(&e);
         }
     }
+    liste.signaler("Claude Code");
     let plan = emplacements.config.as_deref().and_then(lire_plan);
     Ok(agg.releves(plan))
 }
@@ -150,7 +152,7 @@ fn usage_de(usage: Option<&Value>) -> Usage {
 
 #[derive(Default)]
 struct Agregat {
-    /// Réponses dédupliquées par (message.id, requestId).
+    /// Réponses dédupliquées par (message.id, requestId ou vide).
     reponses: HashMap<(String, String), Reponse>,
     /// Réponses sans clé de dédup, comptées chacune une fois.
     reponses_sans_cle: Vec<Reponse>,
@@ -166,8 +168,7 @@ enum Ligne {
 }
 
 impl Agregat {
-    fn lire_fichier(&mut self, chemin: &Path) -> io::Result<()> {
-        let sous_agent_fichier = chemin.components().any(|c| c.as_os_str() == "subagents");
+    fn lire_fichier(&mut self, chemin: &Path, sous_agent_fichier: bool) -> io::Result<()> {
         let mut lecteur = BufReader::new(File::open(chemin)?);
         let mut lignes = Vec::new();
         let mut tampon = Vec::new();
@@ -176,8 +177,11 @@ impl Agregat {
             if lecteur.read_until(b'\n', &mut tampon)? == 0 {
                 break;
             }
+            // Dernière ligne sans fin de ligne : Claude Code l'écrit peut-être encore.
+            let inachevee = tampon.last() != Some(&b'\n');
             let texte = match std::str::from_utf8(&tampon) {
                 Ok(t) => t.trim(),
+                Err(_) if inachevee => break,
                 Err(_) => {
                     lignes.push(Ligne::Illisible);
                     continue;
@@ -189,13 +193,14 @@ impl Agregat {
             }
             match serde_json::from_str::<Value>(texte) {
                 Ok(v) if v.is_object() => lignes.push(Ligne::Lue(v)),
+                Err(_) if inachevee => break,
                 _ => lignes.push(Ligne::Illisible),
             }
         }
 
         // Rattachement de chaque ligne à un jour : le sien, sinon celui de la
-        // ligne datée précédente, sinon de la suivante, sinon la date de
-        // modification du fichier.
+        // ligne datée précédente, sinon de la suivante. Un fichier sans aucune
+        // date n'est rattaché à rien : sa date de modification changerait de jour.
         let propres: Vec<Option<Instant>> = lignes
             .iter()
             .map(|l| match l {
@@ -203,11 +208,9 @@ impl Agregat {
                 _ => None,
             })
             .collect();
-        let jour_fichier = Instant::du_fichier(chemin)
-            .map(|i| i.jour)
-            .unwrap_or((1970, 1, 1));
-        let premier = propres.iter().flatten().next().map(|i| i.jour);
-        let mut courant = premier.unwrap_or(jour_fichier);
+        let Some(mut courant) = propres.iter().flatten().next().map(|i| i.jour) else {
+            return Ok(());
+        };
 
         let mut jours_du_fichier = BTreeSet::new();
         for (ligne, propre) in lignes.into_iter().zip(propres) {
@@ -226,15 +229,15 @@ impl Agregat {
                     let s = self.sante.entry(jour).or_default();
                     if lue {
                         s.lignes_lues = s.lignes_lues.saturating_add(1);
-                        if let Some(ver) = v
-                            .get("version")
-                            .and_then(Value::as_str)
-                            .and_then(|s| Semver::try_from(s).ok())
-                        {
-                            s.versions.insert(ver);
-                        }
                     } else {
                         s.lignes_ignorees = s.lignes_ignorees.saturating_add(1);
+                    }
+                    if let Some(ver) = v
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .and_then(|s| Semver::try_from(s).ok())
+                    {
+                        s.versions.insert(ver);
                     }
                 }
             }
@@ -247,7 +250,9 @@ impl Agregat {
         Ok(())
     }
 
-    /// Traite une ligne JSON. Rend `false` si elle est au format inconnu.
+    /// Traite une ligne JSON. Rend `false` si son format n'est pas reconnu : type
+    /// absent, modèle refusé, ou réponse sans ses compteurs de tokens (comptée
+    /// quand même, les compteurs absents valant zéro).
     fn ligne(
         &mut self,
         v: &Value,
@@ -266,10 +271,14 @@ impl Agregat {
                 if modele == MODELE_SYNTHETIQUE {
                     return true;
                 }
-                let Ok(modele) = Modele::try_from(modele) else {
+                let Some(modele) = modele_de(modele) else {
                     return false;
                 };
-                let usage = usage_de(message.and_then(|m| m.get("usage")));
+                let brut = message.and_then(|m| m.get("usage"));
+                let reconnu = ["input_tokens", "output_tokens"]
+                    .iter()
+                    .all(|c| brut.and_then(|u| u.get(c)).is_some_and(Value::is_u64));
+                let usage = usage_de(brut);
                 let id = message.and_then(|m| m.get("id")).and_then(Value::as_str);
                 let req = v.get("requestId").and_then(Value::as_str);
                 let reponse = Reponse {
@@ -281,9 +290,11 @@ impl Agregat {
                     sous_agent: sous_agent_fichier || vrai("isSidechain"),
                     empreinte: None,
                 };
-                match (id, req) {
-                    (Some(id), Some(req)) => {
-                        let cle = (id.to_owned(), req.to_owned());
+                match id {
+                    Some(id) => {
+                        // Sans `requestId`, l'identifiant du message suffit à
+                        // reconnaître les lignes d'une même réponse.
+                        let cle = (id.to_owned(), req.unwrap_or_default().to_owned());
                         match self.reponses.get_mut(&cle) {
                             Some(r) => {
                                 r.usage = r.usage.max(reponse.usage);
@@ -295,20 +306,20 @@ impl Agregat {
                                 }
                             }
                             None => {
-                                let e = empreinte(id, req);
+                                let e = req.map(|req| empreinte(id, req));
                                 self.reponses.insert(
                                     cle,
                                     Reponse {
-                                        empreinte: Some(e),
+                                        empreinte: e,
                                         ..reponse
                                     },
                                 );
                             }
                         }
                     }
-                    _ => self.reponses_sans_cle.push(reponse),
+                    None => self.reponses_sans_cle.push(reponse),
                 }
-                true
+                reconnu
             }
             Some("user") => {
                 if est_humain(v, sous_agent_fichier) {
@@ -331,7 +342,8 @@ impl Agregat {
                 true
             }
             // Autres types (résumés, instantanés, système…) : lus, sans effet.
-            _ => true,
+            Some(_) => true,
+            None => false,
         }
     }
 
@@ -354,22 +366,87 @@ impl Agregat {
     }
 }
 
+/// Modèle au motif du contrat. Les identifiants Bedrock (ARN) et Vertex
+/// (`claude-…@date`) sont ramenés au nom du modèle ; un ARN sans nom, qui porte
+/// un numéro de compte, devient `unknown`.
+fn modele_de(brut: &str) -> Option<Modele> {
+    let arn = brut.starts_with("arn:");
+    if !arn && let Ok(m) = Modele::try_from(brut) {
+        return Some(m);
+    }
+    // `claude-` en début de nom : après un séparateur, pas au milieu d'un mot.
+    let dernier = brut.rsplit('/').next().unwrap_or(brut);
+    let debut = dernier
+        .match_indices("claude-")
+        .map(|(i, _)| i)
+        .find(|i| *i == 0 || dernier.as_bytes()[i - 1] == b'.');
+    match debut {
+        Some(i) if arn || brut.contains(['/', '@']) => {
+            let mut nom = dernier[i..].replace('@', "-");
+            // Révision Bedrock : `-v1:0`.
+            if let Some((base, suffixe)) = nom.rsplit_once("-v")
+                && !suffixe.is_empty()
+                && suffixe.bytes().all(|c| c.is_ascii_digit() || c == b':')
+            {
+                nom = base.to_owned();
+            }
+            Modele::try_from(nom).ok()
+        }
+        _ if arn => Modele::try_from("unknown").ok(),
+        _ => None,
+    }
+}
+
+/// Débuts des textes que Claude Code écrit lui-même dans des lignes `user`.
+const AUTOMATIQUES: [&str; 8] = [
+    "<task-notification>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<system-reminder>",
+    "[Request interrupted by user",
+];
+
 /// Message tapé par l'humain : `user` hors sous-agent, hors méta, hors résumé
-/// de compaction, dont le contenu est une chaîne ou contient un bloc `text` et
-/// aucun `tool_result`. Seul le type des blocs est examiné, jamais leur texte.
+/// de compaction, dont le contenu est une chaîne ou contient un bloc `text`,
+/// `image` ou `document` et aucun `tool_result`. `origin.kind` tranche quand il
+/// existe ; sinon, seul le début du texte est comparé à [`AUTOMATIQUES`]. Le
+/// texte n'est jamais copié.
 fn est_humain(v: &Value, sous_agent_fichier: bool) -> bool {
     let vrai = |cle: &str| v.get(cle).and_then(Value::as_bool).unwrap_or(false);
     if sous_agent_fichier || vrai("isSidechain") || vrai("isMeta") || vrai("isCompactSummary") {
         return false;
     }
-    match v.get("message").and_then(|m| m.get("content")) {
-        Some(Value::String(_)) => true,
+    let texte = match v.get("message").and_then(|m| m.get("content")) {
+        Some(Value::String(s)) => s.as_str(),
         Some(Value::Array(blocs)) => {
             let type_ = |b: &Value| b.get("type").and_then(Value::as_str).map(str::to_owned);
-            let types: Vec<Option<String>> = blocs.iter().map(type_).collect();
-            types.iter().any(|t| t.as_deref() == Some("text"))
-                && !types.iter().any(|t| t.as_deref() == Some("tool_result"))
+            let types: Vec<String> = blocs.iter().filter_map(type_).collect();
+            if types.iter().any(|t| t == "tool_result")
+                || !types
+                    .iter()
+                    .any(|t| ["text", "image", "document"].contains(&t.as_str()))
+            {
+                return false;
+            }
+            blocs
+                .iter()
+                .find_map(|b| b.get("text").and_then(Value::as_str))
+                .unwrap_or("")
         }
-        _ => false,
+        _ => return false,
+    };
+    match v
+        .get("origin")
+        .and_then(|o| o.get("kind"))
+        .and_then(Value::as_str)
+    {
+        Some(origine) => origine == "human",
+        None => {
+            let texte = texte.trim_start();
+            !AUTOMATIQUES.iter().any(|a| texte.starts_with(a))
+        }
     }
 }

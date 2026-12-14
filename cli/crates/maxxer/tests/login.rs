@@ -8,6 +8,7 @@ use std::fs;
 use commun::{Temp, maxxer, nominal, texte};
 use serde_json::{Value, json};
 use serveur::Serveur;
+use sha2::{Digest, Sha256};
 
 /// Délivre le jeton à la deuxième question.
 fn flux() -> Serveur {
@@ -32,7 +33,10 @@ fn flux() -> Serveur {
                 (200, json!({ "access_token": "jeton-neuf" }).to_string())
             })
         }
-        _ => Some((401, "{}".to_owned())),
+        _ => Some((
+            401,
+            json!({ "error": { "code": "token_revoked" } }).to_string(),
+        )),
     })
 }
 
@@ -45,6 +49,7 @@ fn critere_2_login_par_flux_d_appareil() {
     let affiche = texte(&sortie.stdout) + &texte(&sortie.stderr);
     assert!(affiche.contains("ABCD-EFGH"));
     assert!(!affiche.contains("jeton-neuf"));
+    assert!(texte(&sortie.stderr).contains("pas de trousseau"));
     assert_eq!(fs::read_to_string(d.0.join("token")).unwrap(), "jeton-neuf");
     #[cfg(unix)]
     {
@@ -64,11 +69,26 @@ fn critere_2_login_par_flux_d_appareil() {
     assert_eq!(demande["os_fingerprint"].as_str().unwrap().len(), 64);
     if let Ok(id) = fs::read_to_string("/etc/machine-id") {
         assert!(!texte(&recues[0].corps).contains(id.trim()));
+        if !matches!(id.trim(), "" | "uninitialized") {
+            let attendu: String =
+                Sha256::digest(format!("maxxer:v1:machine:{}", id.trim()).as_bytes())
+                    .iter()
+                    .map(|o| format!("{o:02x}"))
+                    .collect();
+            assert_eq!(demande["os_fingerprint"], attendu);
+        }
+    }
+    for r in &recues[1..] {
+        assert_eq!(
+            serde_json::from_slice::<Value>(&r.corps).unwrap(),
+            json!({ "device_code": "appareil-1" })
+        );
     }
 
     // Déjà connectée : plus aucune requête.
     let encore = maxxer(&nominal(), &d.0, Some(&s.url), &["login"]);
     assert!(texte(&encore.stdout).contains("déjà connectée"));
+    assert!(texte(&encore.stderr).contains("pas de trousseau"));
     assert_eq!(s.recues().len(), recues.len());
 }
 
@@ -76,6 +96,11 @@ fn critere_2_login_par_flux_d_appareil() {
 fn nouveau_login_apres_revocation_repart_de_zero() {
     let d = Temp::nouveau("relogin");
     fs::write(d.0.join("token"), "ancien").unwrap();
+    fs::write(
+        d.0.join("state.json"),
+        r#"{"state_version":1,"installation_id":"installation-connue"}"#,
+    )
+    .unwrap();
     let s = flux();
     assert!(
         !maxxer(&nominal(), &d.0, Some(&s.url), &["sync"])
@@ -91,6 +116,14 @@ fn nouveau_login_apres_revocation_repart_de_zero() {
     let etat: Value = serde_json::from_slice(&fs::read(d.0.join("state.json")).unwrap()).unwrap();
     assert_eq!(etat["next_seq"], 1);
     assert_eq!(etat["blocage"], Value::Null);
+    assert_eq!(etat["installation_id"], "installation-connue");
+    let demande = s
+        .recues()
+        .into_iter()
+        .find(|r| r.route.ends_with("device/code"))
+        .unwrap();
+    let demande: Value = serde_json::from_slice(&demande.corps).unwrap();
+    assert_eq!(demande["installation_id"], "installation-connue");
 }
 
 #[test]
@@ -157,4 +190,62 @@ fn une_erreur_passagere_ne_perd_pas_le_code() {
             .status
             .success()
     );
+}
+
+/// Sans service de secrets : le témoin fait échouer avant toute demande, sinon
+/// le jeton va dans le fichier.
+#[cfg(target_os = "linux")]
+#[test]
+fn trousseau_hors_de_portee() {
+    let lancer = |donnees: &std::path::Path, url: &str, args: &[&str]| {
+        let mut c = commun::binaire();
+        c.args(args)
+            .env_remove("MAXXER_TOKEN_STORE")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/inexistant")
+            .env("XDG_RUNTIME_DIR", "/inexistant")
+            .env("CLAUDE_CONFIG_DIR", nominal())
+            .env("CODEX_HOME", "/inexistant")
+            .env("GEMINI_CLI_HOME", "/inexistant")
+            .env("MAXXER_CURSOR_DIR", "/inexistant")
+            .env("MAXXER_DATA_DIR", donnees)
+            .env("MAXXER_API_URL", url);
+        c.output().unwrap()
+    };
+    let d = Temp::nouveau("temoin");
+    fs::write(d.0.join("trousseau"), "").unwrap();
+    let s = flux();
+    for commande in ["sync", "login"] {
+        let sortie = lancer(&d.0, &s.url, &[commande]);
+        assert!(!sortie.status.success(), "{commande}");
+        let erreur = texte(&sortie.stderr);
+        assert!(
+            erreur.contains("trousseau du système inaccessible"),
+            "{erreur}"
+        );
+        assert!(erreur.contains("supprime le fichier"), "{erreur}");
+    }
+    assert!(s.recues().is_empty());
+    assert!(!d.0.join("token").exists());
+
+    let d = Temp::nouveau("sans-temoin");
+    let sortie = lancer(&d.0, &s.url, &["login"]);
+    assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    assert_eq!(fs::read_to_string(d.0.join("token")).unwrap(), "jeton-neuf");
+}
+
+#[test]
+fn login_vers_un_autre_serveur_delivre_un_nouveau_jeton() {
+    let d = Temp::nouveau("autre-serveur");
+    fs::write(d.0.join("token"), "ancien").unwrap();
+    fs::write(
+        d.0.join("state.json"),
+        r#"{"state_version":1,"serveur":"https://ailleurs.example"}"#,
+    )
+    .unwrap();
+    let s = flux();
+    let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &["login"]);
+    assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    assert_eq!(fs::read_to_string(d.0.join("token")).unwrap(), "jeton-neuf");
+    let etat: Value = serde_json::from_slice(&fs::read(d.0.join("state.json")).unwrap()).unwrap();
+    assert_eq!(etat["serveur"], s.url.as_str());
 }

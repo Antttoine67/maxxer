@@ -19,8 +19,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::commun::{
-    Humain, Instant, JourCle, Reponse, Sante, Usage, assembler, dossier_personnel, dossiers_de,
-    lister,
+    Humain, Instant, JourCle, Liste, Reponse, Sante, Usage, assembler, dossier_personnel,
+    dossiers_de,
 };
 
 /// Version du parser Codex (`parser.version`).
@@ -71,10 +71,11 @@ pub fn empreinte(fil_origine: &str, cumul_total: u64) -> Empreinte128 {
 
 /// Un relevé par jour UTC, du plus ancien au plus récent.
 pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
-    let mut fichiers = Vec::new();
+    let mut liste = Liste::default();
     for dossier in emplacements.dossiers() {
-        lister(&dossier, &est_rollout, &mut fichiers)?;
+        liste.ajouter(&dossier, &est_rollout);
     }
+    let mut fichiers = std::mem::take(&mut liste.fichiers);
     fichiers.sort();
     // La même session peut exister en clair, compressée et archivée.
     let mut noms = BTreeSet::new();
@@ -84,10 +85,10 @@ pub fn lire(emplacements: &Emplacements) -> io::Result<Vec<Releve>> {
     for f in &fichiers {
         match lire_rollout(f) {
             Ok(r) => rollouts.push(r),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+            Err(e) => liste.noter(&e),
         }
     }
+    liste.signaler("Codex");
     Ok(agreger(rollouts))
 }
 

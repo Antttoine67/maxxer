@@ -120,6 +120,20 @@ fn ecrire_etat(donnees: &Path, next_seq: u64, last_hash: Option<&str>, mut last_
     .expect("écriture de state.json");
 }
 
+fn valider(envoi: &Value) {
+    let schema: Value = serde_json::from_slice(
+        &fs::read(racine_workspace().join("../contracts/releve.v1.schema.json"))
+            .expect("lecture du schéma"),
+    )
+    .expect("schéma JSON");
+    let validateur = jsonschema::validator_for(&schema).expect("schéma valide");
+    let erreurs: Vec<String> = validateur
+        .iter_errors(envoi)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(erreurs.is_empty(), "hors contrat : {erreurs:?}");
+}
+
 /// Critère 1 : l'envoi valide contre le contrat, sans aucun contenu de transcript.
 #[test]
 fn critere_1_envoi_valide_et_sans_contenu() {
@@ -127,14 +141,7 @@ fn critere_1_envoi_valide_et_sans_contenu() {
     let sortie = inspect_nominal(&d.0, &[]);
     let e = envoi(&sortie);
 
-    let schema: Value = serde_json::from_slice(
-        &fs::read(racine_workspace().join("../contracts/releve.v1.schema.json"))
-            .expect("lecture du schéma"),
-    )
-    .expect("schéma JSON");
-    let validateur = jsonschema::validator_for(&schema).expect("schéma valide");
-    let erreurs: Vec<String> = validateur.iter_errors(&e).map(|e| e.to_string()).collect();
-    assert!(erreurs.is_empty(), "hors contrat : {erreurs:?}");
+    valider(&e);
 
     // Les types Rust refusent toute clé inconnue : relecture stricte.
     let _: releve::Envoi = serde_json::from_slice(&sortie.stdout).expect("relecture stricte");
@@ -299,4 +306,52 @@ fn plusieurs_dossiers_separes_par_des_virgules() {
         .expect("new")
         .len();
     assert!(n > n_seul);
+}
+
+#[test]
+fn option_tool() {
+    let d = Temp::nouveau("tool");
+    let sortie = inspect_nominal(&d.0, &["--tool", "claude_code"]);
+    assert_eq!(jours(&envoi(&sortie)), ["2026-11-20", "2026-11-21"]);
+    assert!(String::from_utf8_lossy(&sortie.stderr).contains("Aperçu filtré"));
+
+    let sortie = inspect_nominal(&d.0, &["--tool", "codex"]);
+    assert!(sortie.status.success());
+    assert!(sortie.stdout.is_empty());
+    assert!(!inspect_nominal(&d.0, &["--tool", "foo"]).status.success());
+}
+
+/// Un relevé Codex avec limites et plan respecte aussi le contrat.
+#[test]
+fn releve_codex_valide() {
+    let (claude, d) = (Temp::nouveau("codex"), Temp::nouveau("codex-donnees"));
+    let dossier = claude.0.join("sans-codex/sessions/2026/11/20");
+    fs::create_dir_all(&dossier).unwrap();
+    let ligne = |genre: &str, charge: Value| {
+        json!({ "timestamp": "2026-11-20T10:00:00Z", "type": genre, "payload": charge }).to_string()
+            + "\n"
+    };
+    let usage = json!({ "input_tokens": 10, "output_tokens": 5, "total_tokens": 15 });
+    let texte = ligne(
+        "session_meta",
+        json!({ "id": "s", "cli_version": "0.80.0" }),
+    ) + &ligne("turn_context", json!({ "model": "gpt-5-codex" }))
+        + &ligne(
+            "event_msg",
+            json!({
+                "type": "token_count",
+                "info": { "total_token_usage": usage },
+                "rate_limits": {
+                    "primary": { "used_percent": 12.5, "window_minutes": 300, "resets_at": 1795000000 },
+                    "plan_type": "pro"
+                }
+            }),
+        );
+    fs::write(dossier.join("rollout-s.jsonl"), texte).unwrap();
+    let e = envoi(&inspect(&claude.0, &d.0, &[]));
+    valider(&e);
+    let r = releve(&e, "2026-11-20").unwrap();
+    assert_eq!(r["tool"], "codex");
+    assert_eq!(r["rate_limits"]["primary"]["used_percent"], 12.5);
+    assert_eq!(r["plan"]["source"], "codex_rate_limits");
 }
