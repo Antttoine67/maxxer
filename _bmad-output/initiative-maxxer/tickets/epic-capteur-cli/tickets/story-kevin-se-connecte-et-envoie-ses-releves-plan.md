@@ -128,3 +128,57 @@ Revue `quick` du 2026-12-07.
 - `cargo fmt --all --check` -- expected: aucun écart
 - `cargo clippy --workspace --all-targets --locked -- -D warnings` -- expected: aucun avertissement
 - `cargo test --workspace --locked` -- expected: tous verts, dont `inspect`, `sync`, `login`, `sans_reseau`
+
+## Code Review
+
+### 2026-12-14
+
+**Revue des stories 1.1, 1.3 et 1.4 :** 7 `decision-needed`, 54 `patch`, 3 `defer`, 19 rejetés. Ci-dessous, ceux de la story 1.3.
+
+- [x] [Review][Decision] Se reconnecter après un blocage efface les relevés non envoyés (high) — `repartir_de_zero` supprime `outbox/` et `last_sent`. Les jours dont Claude Code a déjà purgé les transcripts ne peuvent plus être recalculés : perte définitive. Options: (a) réinjecter dans la nouvelle chaîne les cumuls de `last_sent` et les empreintes de la file ; (b) seulement avertir avant d'effacer. Recommended: (a) — seule option sans perte ; écarter de la reprise un relevé refusé en 400. [cli/crates/maxxer/src/file.rs:187]
+- [x] [Review][Patch] Un fichier d'empreintes tronqué laisse l'utilisateur sans issue (medium) — Reproduit : `sync` échoue à chaque fois et `login` répond « déjà connectée ». Passer en blocage pour que `login` répare. [cli/crates/maxxer/src/etat.rs:130]
+- [x] [Review][Patch] Un état plus récent est pris pour un état corrompu (medium) — Reproduit : le message propose `login`, qui efface la chaîne, au lieu de demander une mise à jour. Lire `state_version` d'abord. [cli/crates/maxxer/src/etat.rs:110]
+- [x] [Review][Patch] Les erreurs définitives du serveur sont retentées sans fin (medium) — 3xx, 403, 404 et 413 sont traités comme une panne passagère, code 0, et `--quiet` cache la raison. Garder la file, mais renvoyer une erreur visible. [cli/crates/maxxer/src/file.rs:157]
+- [x] [Review][Patch] Une fausse réponse 400, 401 ou 409 bloque la synchro (medium) — Un proxy peut répondre à la place du serveur. N'enregistrer le blocage que si le corps contient le `error.code` du contrat. [cli/crates/maxxer/src/file.rs:154]
+- [x] [Review][Patch] Le délai de 30 s empêche un gros envoi sur une ligne lente (medium) — 1 Mio en moins de 30 s demande environ 280 kbit/s ; sinon, le même envoi échoue à chaque fois. Séparer délai de connexion et délai total. [cli/crates/maxxer/src/reseau.rs:57]
+- [x] [Review][Patch] Le jeton peut partir vers un autre serveur que le sien (medium) — Changer `MAXXER_API_URL` envoie le jeton et les relevés au nouveau serveur. Noter l'adresse au `login` et refuser une adresse différente. [cli/crates/maxxer/src/reseau.rs:43]
+- [x] [Review][Patch] Un `sent.log` abîmé bloque la file (medium) — L'envoi accepté n'est jamais retiré et repart à chaque synchro. Retirer d'abord l'envoi, journaliser ensuite sans bloquer. [cli/crates/maxxer/src/file.rs:149,171]
+- [x] [Review][Patch] Le renommage atomique ne résiste pas à une coupure de courant (medium) — Le dossier parent n'est jamais synchronisé : un ancien `state.json` peut revenir et provoquer un 409. [cli/crates/maxxer/src/etat.rs:150]
+- [x] [Review][Patch] Les données locales sont lisibles par les autres comptes (medium) — Seul le jeton est en 0600. Créer le dossier de données en 0700 sous Unix. [cli/crates/maxxer/src/etat.rs:150]
+- [x] [Review][Patch] Un ancien fichier `token` peut masquer le nouveau jeton (medium) — L'échec de suppression est ignoré et `lire` préfère le fichier. Remonter l'erreur. [cli/crates/maxxer/src/jeton.rs:101]
+- [x] [Review][Patch] Trousseau disparu sous Linux : `login` échoue sans remède (medium) — L'échec survient après validation du code, sans dire quoi faire. Tester avant le flux d'appareil et nommer le témoin `trousseau` à supprimer. [cli/crates/maxxer/src/jeton.rs:106]
+- [x] [Review][Patch] Un `machine-id` vide ou « uninitialized » est mal géré (medium) — Vide : pas de repli et `login` échoue. « uninitialized » : plusieurs machines partagent la même empreinte. [cli/crates/maxxer/src/login.rs:19]
+- [x] [Review][Patch] Des tests peuvent écraser le vrai jeton ou lire de vrais transcripts (medium) — En `--release`, `MAXXER_TOKEN_STORE` est ignoré ; le test de planification garde `CODEX_HOME` et les autres variables du développeur. [cli/crates/maxxer/tests/commun/mod.rs, tests/planification.rs:43]
+- [x] [Review][Patch] Test manquant : témoin `trousseau` et repli fichier ; le vrai trousseau reste à vérifier à la main, voir `deferred-work.md` (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : avertissement « pas de trousseau » (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : `device_code` dans les requêtes de `login` (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : valeur exacte de `os_fingerprint` (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : `installation_id` réutilisé au second `login` (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : refus de `http://` par la commande (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Test manquant : refus d'un `state.json` plus récent (medium) — Une régression passerait sans qu'aucun test échoue. [voir verification-gap]
+- [x] [Review][Patch] Pas d'avertissement si la machine est déjà connectée par fichier (low) — Décision du 2026-12-07 : avertissement à chaque `login`. [cli/crates/maxxer/src/login.rs:95]
+- [x] [Review][Defer] Pas de commande `logout` [cli/crates/maxxer/src/jeton.rs, trait `Magasin`] — deferred: exclue de la story 1.3 par son plan, prévue par l'architecture
+
+#### Rejected (commun aux stories 1.1, 1.3 et 1.4)
+
+- false — `capacite` ne peut pas paniquer : avec les plafonds du contrat, un relevé de moins de deux empreintes reste très loin de 1 Mio.
+- false — un même `seq` renvoyé après une coupure est prévu par le contrat (réponse idempotente).
+- false — sans serveur configuré, le message et l'absence d'envoi suivent la décision figée du plan 1.3.
+- false — Cursor et Antigravity hors des stories : choix du créateur du 2026-12-08.
+- false — `CLAUDE_CONFIG_DIR` séparé par des virgules : voulu par le commit 6639c4b, postérieur au plan.
+- false — le maximum champ par champ est la règle de l'AD-16.
+- false — `contracts/` est la source unique (AD-2) ; l'écart avec la copie d'architecture est l'ajout de Cursor et Antigravity.
+- low — fichier de file supprimé à la main : le 409 suivant le révèle ; contrôle local plus complexe que le gain.
+- low — `inspect` pendant une synchro peut échouer : relancer suffit.
+- low — empreintes renvoyées après 35 jours : sans effet sur les cumuls.
+- low — dossier Claude sous `/mnt` sur un Linux natif : rare.
+- low — minuteur systemd sans session ouverte : `Persistent=true` rattrape.
+- low — limite de 261 caractères de `schtasks` : l'échec est affiché.
+- low — bloc `hooks` vide de l'utilisateur supprimé, mise en forme JSON réécrite : contenu identique.
+- low — limites du schéma non portées par les types Rust ; invariants non écrits dans le schéma : le serveur les contrôle.
+- low — dates impossibles comme 2026-02-31 : seulement un message moins clair dans `inspect --day`.
+- low — transcripts gardés en mémoire : mesuré 1,2 s et 42 Mo pour 68 Mo de fichiers.
+- low — chemins non UTF-8 ou variable ne contenant que des virgules.
+- low — durcissement de la CI (épinglage par SHA, cache, audit) : hors des stories.
+
+**Suite (2026-12-14) :** toutes les décisions suivent la recommandation, accord du créateur ; tous les correctifs sont appliqués.

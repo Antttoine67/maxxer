@@ -22,3 +22,9 @@
 - source_plan: `story-codex-compte-aussi` (2026-12-08)
   summary: Cursor (option `maxxer cursor on`) jamais essayé sur un vrai compte.
   evidence: Choix du créateur le 2026-12-08 : lire le jeton de session et appeler l'API non documentée de cursor.com, en dérogation à la lecture locale seule. À vérifier : acceptation par le filtre anti-robots de cursor.com, format des réponses, repérage des messages humains dans `state.vscdb`, conditions d'utilisation de Cursor avant ouverture au public.
+
+## Deferred from: code review des stories 1.1, 1.3 et 1.4 (2026-12-14)
+
+- Story 1.4 : Windows : une fenêtre de console pourrait apparaître chaque heure [cli/crates/maxxer/src/planification.rs:305] — medium non vérifié ; à observer sur une vraie machine Windows
+- Story 1.1 : Une copie plus ancienne d'un message pourrait le compter sur deux jours [cli/crates/sources/src/claude_code.rs:291] — medium non vérifié ; à trancher en observant si une copie de transcript garde bien l'horodatage d'origine
+- Story 1.3 : Pas de commande `logout` [cli/crates/maxxer/src/jeton.rs, trait `Magasin`] — exclue de la story 1.3 par son plan, prévue par l'architecture

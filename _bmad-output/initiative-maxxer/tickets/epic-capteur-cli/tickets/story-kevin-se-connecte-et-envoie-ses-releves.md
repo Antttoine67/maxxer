@@ -26,7 +26,7 @@ maxxer login enregistre la machine et range le jeton dans le trousseau ; maxxer 
 2. **Login par flux d'appareil** (R6)
    **Given** un faux serveur qui suit le flux d'appareil
    **When** l'utilisateur lance `maxxer login` et valide le code
-   **Then** le jeton est rangé dans le trousseau du système et absent des fichiers de `maxxer`
+   **Then** le jeton est rangé dans le trousseau du système et absent des fichiers de `maxxer` ; sur un Linux sans trousseau, il est dans le seul fichier `token` (0600) et `login` avertit à chaque fois
    **And** l'enregistrement de la machine transporte `installation_id` et `os_fingerprint`, jamais un ID système en clair
 
 3. **Ce qui part est ce qu'on voit** (R5)

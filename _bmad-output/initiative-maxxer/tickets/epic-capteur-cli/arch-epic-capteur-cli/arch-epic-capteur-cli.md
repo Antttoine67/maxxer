@@ -108,7 +108,7 @@ Pas de table serveur dans cet epic (E02). L'état persistant est local, dans le 
 
 - Écriture atomique (fichier temporaire puis renommage) ; un verrou de fichier empêche deux `sync` simultanés (tâche planifiée + hook).
 - Migration : `state_version` entier ; le binaire migre l'état au démarrage, jamais à rebours ; une migration impossible arrête la synchro avec un message clair, sans rien effacer.
-- Le jeton n'est jamais dans ces fichiers : il est dans le trousseau du système (AD-6).
+- Le jeton n'est jamais dans ces fichiers : il est dans le trousseau du système (AD-6), ou dans le fichier `token` (0600) sur un Linux sans trousseau.
 
 ## Component and state flows
 
@@ -174,7 +174,7 @@ sequenceDiagram
 ### AD-16 — Relecture complète, jamais en dessous du dernier envoi
 - **Binds:** E01, E02
 - **Prevents:** une baisse de valeur quand Claude Code purge ses transcripts à 30 jours (INV-6, INV-7) ; un état local qui dérive des fichiers.
-- **Rule:** chaque `sync` relit toutes les sources et recalcule les agrégats sans curseur. Un (jour, outil) n'est envoyé que si au moins un compteur a monté par rapport au dernier envoi accepté ; un cumul plus bas que le dernier envoyé n'est jamais envoyé, le CLI garde le maximum.
+- **Rule:** chaque `sync` relit toutes les sources et recalcule les agrégats sans curseur. Un (jour, outil) n'est envoyé que si au moins un compteur a monté par rapport au dernier envoi accepté ; un cumul plus bas que le dernier envoyé n'est jamais envoyé, le CLI garde le maximum. Amendement du 2026-12-14 (créateur) : un relevé part aussi, à cumuls égaux, s'il reste des empreintes jamais envoyées.
 
 ### AD-17 — Empreintes publiques, séparées par domaine, tronquées à 128 bits
 - **Binds:** E01, E02
@@ -194,7 +194,7 @@ sequenceDiagram
 ### AD-20 — File locale en fichiers lisibles, envoi strictement ordonné
 - **Binds:** E01, E02
 - **Prevents:** une chaîne de hash trouée ; une file opaque pour l'auditeur.
-- **Rule:** `seq` et `prev_hash` sont figés quand l'envoi est écrit dans `outbox/`, avant tout réseau. La file part dans l'ordre de `seq` et s'arrête au premier échec. Sur `409` ou `400`, le CLI n'envoie plus rien et explique ; l'état perdu ou corrompu se répare par un nouveau `login`, qui crée une nouvelle machine.
+- **Rule:** `seq` et `prev_hash` sont figés quand l'envoi est écrit dans `outbox/`, avant tout réseau. La file part dans l'ordre de `seq` et s'arrête au premier échec. Sur `409` ou `400`, le CLI n'envoie plus rien et explique ; l'état perdu ou corrompu se répare par un nouveau `login`, qui crée une nouvelle machine. Amendement du 2026-12-14 (créateur) : au nouveau `login`, les relevés de la file jamais acceptés sont repris dans la nouvelle chaîne, sauf l'envoi refusé en `400`. Seul un `400`, `401` ou `409` portant un code d'erreur du contrat bloque la chaîne.
 
 ### AD-21 — Machine = jeton, plus deux identifiants au login
 - **Binds:** E01, E03, E02
@@ -248,6 +248,6 @@ Client HTTP bloquant, pas de runtime asynchrone : une synchro fait quelques requ
 ## Open questions
 
 - Signature système (Authenticode Windows, notarisation macOS) en plus de minisign : coûts annuels à accepter ? — créateur, avant la bêta.
-- Trousseau absent (Linux sans service de secrets, serveurs) : refuser ou stocker le jeton dans un fichier `0600` avec avertissement ? — créateur, avant la bêta.
+- Trousseau absent sous Linux : tranché le 2026-12-07 par le créateur — fichier `token` en `0600`, avertissement à chaque `login`.
 - `[ASSUMPTION: une session Codex forkée rejoue les événements token_count de sa parente et peut être reconnue à son préfixe identique ; à vérifier sur fixtures avant la story de parsing Codex]` — `bmad-build`, story Codex.
 - `[ASSUMPTION: organizationRateLimitTier suffit comme indice de plan Claude ; aucun autre champ de ~/.claude.json n'est lu]` — E02, à la calibration des plafonds.

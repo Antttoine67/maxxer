@@ -50,4 +50,5 @@ La CI construit et signe les binaires des trois systèmes et les publie sur GitH
 ## Notes
 
 - Pour le créateur : créer la paire de clés minisign (la clé privée reste hors du dépôt, dans les secrets de la CI) et rendre le dépôt public.
+- À rappeler au créateur au démarrage : la signature système (Authenticode, notarisation macOS) reste à trancher avant la bêta (question ouverte de l'epic). Elle ne bloque pas cette story.
 - La clé publique est compilée dans le binaire (AD-22).

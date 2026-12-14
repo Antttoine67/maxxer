@@ -31,7 +31,7 @@ Les joueurs installent un capteur qu'ils peuvent auditer et qui n'envoie que des
 - R3 (parent R1; AD-2, AD-15): chaque envoi est conforme au relevé v1 (liste blanche, aucun texte libre), et `inspect` affiche exactement les octets qui partiraient.
 - R4 (AD-17): chaque relevé porte les empreintes 128 bits des messages nouveaux, comparables entre machines, sans ID en clair.
 - R5 (AD-14, AD-20, AD-23): les envois sont chaînés (`seq`, `prev_hash`), mis en file locale lisible, envoyés dans l'ordre et repris après échec ; rien ne part avant `login`.
-- R6 (AD-6, AD-21): `maxxer login` enregistre la machine par flux d'appareil avec `installation_id` et `os_fingerprint`, et range le jeton dans le trousseau du système.
+- R6 (AD-6, AD-21): `maxxer login` enregistre la machine par flux d'appareil avec `installation_id` et `os_fingerprint`, et range le jeton dans le trousseau du système ; sur un Linux sans trousseau, dans le fichier `token` (0600) avec un avertissement à chaque `login`.
 - R7 (AD-10): l'utilisateur peut activer, sur consentement, une synchro horaire planifiée et un hook Claude Code de fin de session, et les retirer.
 - R8 (AD-7, AD-23): `maxxer rank` calcule le rang estimé en local à partir de l'histogramme public, sans rien envoyer.
 - R9 (AD-11, AD-22): les binaires Windows / macOS / Linux sont construits en CI, signés minisign, publiés sur GitHub Releases, et `self-update` refuse toute signature invalide.
@@ -67,7 +67,7 @@ Les joueurs installent un capteur qu'ils peuvent auditer et qui n'envoie que des
 ## Notes
 
 - Decision: 2026-12-11 — trousseau absent sous Linux : fichier `token` en 0600 avec avertissement (tranché par le créateur le 2026-12-07, appliqué en 1.3).
-- Open question: Signature système (Authenticode, notarisation macOS) en plus de minisign : coûts annuels acceptés ? — créateur, avant la bêta ; laissée ouverte le 2026-12-11, à trancher avec la story 1.5.
+- Open question: Signature système (Authenticode, notarisation macOS) en plus de minisign : coûts annuels acceptés ? — créateur, avant la bêta ; laissée ouverte le 2026-12-11 ; hors de la story 1.5, qui la rappelle.
 - Decision: 2026-12-06 — R8 (rang estimé local) est livré par la story 1 d'epic-partage-et-defi, qui attend l'histogramme de E03 ; la laisser ici créait un cycle avec l'ordre E01 → E03.
 - Decision: 2026-12-06 — découpage en 5 stories validé par le créateur ; stories 1 et 2 avec vérification par le créateur sur ses vrais fichiers ; story 3 bloquée par la question du trousseau Linux.
 - Decision: 2026-12-06 — epic-ingestion-et-score n'attend plus l'epic entier : ses stories citeront 1.1 (contrat du relevé) et 1.3 (envoi).
