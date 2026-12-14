@@ -3,7 +3,7 @@ title: 'Story 1.1 — maxxer inspect pour Claude Code'
 type: feature
 ticket: '1'
 created: '2026-12-06'
-status: built
+status: done
 baseline_revision: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' # arbre vide git : dépôt créé par cette story, aucun commit préalable
 route: full
 route_source: auto
