@@ -80,12 +80,14 @@ fn avertir_fichier() {
     );
 }
 
+/// Rend `true` si un nouveau jeton a été délivré, `false` si la machine était
+/// déjà connectée.
 pub fn connecter(
     dossier: &Path,
     serveur: &Serveur,
     magasin: &dyn Magasin,
     client: &Client,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let ecriture = |e| format!("écriture de l'état local impossible : {e}");
     let _verrou = etat::verrouiller(dossier)
         .map_err(ecriture)?
@@ -99,6 +101,10 @@ pub fn connecter(
         },
         Err(e) => return Err(e.to_string()),
     };
+    // `inspect` conseille `login` sans pouvoir noter de blocage.
+    if etat.blocage.is_none() && etat::empreintes_abimees(dossier) {
+        etat.blocage = Some(Blocage::Conflit);
+    }
     // Lu même après un blocage : un trousseau hors de portée se voit avant de
     // demander un code.
     let jeton = magasin.lire()?;
@@ -111,7 +117,7 @@ pub fn connecter(
             avertir_fichier();
         }
         println!("Cette machine est déjà connectée.");
-        return Ok(());
+        return Ok(false);
     }
     let installation_id = match &etat.installation_id {
         Some(id) => id.clone(),
@@ -184,7 +190,7 @@ pub fn connecter(
         avertir_fichier();
     }
     println!("Machine connectée. Lance maxxer sync pour envoyer tes relevés.");
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

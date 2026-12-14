@@ -147,9 +147,15 @@ pub fn envoyer(
             Ok(r) => r,
             Err(e) => return Ok(Issue::Remise(e)),
         };
-        // Seul un code du contrat vient du serveur ; un proxy répond autre chose.
+        // Seul un code du contrat vient du serveur ; un proxy répond autre chose,
+        // parfois aussi en JSON.
         let corps = reseau::json(&reponse.corps);
-        let du_contrat = reseau::code_erreur(&corps).is_some();
+        let du_contrat = matches!(
+            (reponse.statut, reseau::code_erreur(&corps)),
+            (400, Some("schema_invalid"))
+                | (401, Some("token_revoked"))
+                | (409, Some("seq_gap" | "chain_mismatch"))
+        );
         let blocage = match reponse.statut {
             // Un `200` sans le bon `accepted_seq` (portail captif…) ne vaut rien.
             200 if corps["accepted_seq"].as_u64() == Some(seq) => {

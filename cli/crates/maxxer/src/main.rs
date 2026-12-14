@@ -128,16 +128,22 @@ fn main() -> ExitCode {
     }
 }
 
-/// Relevés recalculés de tous les outils présents ; `None` si aucun.
-fn lire_releves() -> Option<Vec<Releve>> {
+/// Relevés recalculés de tous les outils présents (`None` si aucun) et lectures
+/// ratées, déjà affichées.
+fn lire_releves() -> (Option<Vec<Releve>>, Vec<String>) {
     let mut releves = Vec::new();
+    let mut rates = Vec::new();
     let mut trouve = false;
     // Un outil illisible n'empêche pas les autres de partir.
     let mut ajouter = |nom: &str, lus: std::io::Result<Vec<Releve>>| {
         trouve = true;
         match lus {
             Ok(r) => releves.extend(r),
-            Err(e) => eprintln!("maxxer : lecture de {nom} impossible : {e}"),
+            Err(e) => {
+                let raison = format!("lecture de {nom} impossible : {e}");
+                eprintln!("maxxer : {raison}");
+                rates.push(raison);
+            }
         }
     };
     let e = claude_code::Emplacements::par_defaut();
@@ -161,7 +167,7 @@ fn lire_releves() -> Option<Vec<Releve>> {
             cursor_local::lire(&cursor::chemin_cache(&d), &bases),
         );
     }
-    trouve.then_some(releves)
+    (trouve.then_some(releves), rates)
 }
 
 fn dossier() -> Result<PathBuf, String> {
@@ -190,7 +196,7 @@ fn inspect(jour: Option<&Jour>, outil: Option<Outil>) -> Result<(), String> {
         Some(d) => etat::lire_etat(d).map_err(|e| e.to_string())?,
         None => etat::Etat::default(),
     };
-    let lus = lire_releves();
+    let (lus, _) = lire_releves();
     if lus.is_none() && etat.reprise.is_empty() {
         eprintln!(
             "Aucune donnée de Claude Code, Codex, Antigravity ou Cursor trouvée : rien à envoyer."
@@ -260,8 +266,10 @@ fn connexion() -> Result<(), String> {
     let serveur = Serveur::configure()?.ok_or(SANS_SERVEUR)?;
     let dossier = dossier()?;
     let magasin = jeton::Systeme::nouveau(&dossier);
-    login::connecter(&dossier, &serveur, &magasin, &envoi::client()?)?;
-    let _ = std::fs::remove_file(chemin_echec(&dossier));
+    if login::connecter(&dossier, &serveur, &magasin, &envoi::client()?)? {
+        let _ = std::fs::remove_file(chemin_echec(&dossier));
+    }
+    planification::suivre_serveur(&dossier, serveur.adresse())?;
     Ok(())
 }
 
@@ -284,7 +292,10 @@ fn rappeler_echec() {
         return;
     };
     if let Ok(raison) = std::fs::read_to_string(chemin_echec(&d)) {
-        eprintln!("maxxer : la dernière synchro a échoué : {}", raison.trim());
+        eprintln!(
+            "maxxer : problème à la dernière synchro : {}",
+            raison.trim()
+        );
         if let Some(jour) = file::dernier_accepte(&d) {
             eprintln!("Dernier envoi accepté : {jour}.");
         }
@@ -297,7 +308,7 @@ fn sync(quiet: bool) -> Result<(), String> {
     let echec = match &resultat {
         Ok(Bilan::Reussi) => None,
         Ok(Bilan::SansEffet) => return Ok(()),
-        Ok(Bilan::Remis(raison)) => Some(raison),
+        Ok(Bilan::Remis(raison) | Bilan::Incomplet(raison)) => Some(raison),
         Err(raison) => Some(raison),
     };
     // Au mieux : une trace manquante ne change pas le résultat de la synchro.
@@ -315,6 +326,8 @@ enum Bilan {
     Reussi,
     /// Rien à faire ici : pas de serveur, pas de jeton ou synchro déjà en cours.
     SansEffet,
+    /// Envoyé, mais sans les chiffres d'un outil.
+    Incomplet(String),
     /// Panne passagère, la file attend.
     Remis(String),
 }
@@ -383,15 +396,21 @@ fn synchroniser(quiet: bool) -> Result<Bilan, String> {
         return Err(message_blocage(blocage));
     }
     etat::purger_empreintes(&dossier);
+    // Ce qui manque à cette synchro sans l'arrêter.
+    let mut problemes = Vec::new();
     // En cas d'échec, les chiffres déjà téléchargés partent quand même.
     if cursor::active(&dossier)
         && let Err(e) = cursor::telecharger(&dossier)
     {
-        eprintln!("maxxer : Cursor : {e}");
+        let raison = format!("Cursor : {e}");
+        eprintln!("maxxer : {raison}");
+        problemes.push(raison);
     }
     let client = envoi::client()?;
+    let (releves, rates) = lire_releves();
+    problemes.extend(rates);
     let fige = envoi::decouper(
-        lire_releves().unwrap_or_default(),
+        releves.unwrap_or_default(),
         &etat,
         Some(&dossier),
         envoi::Filtre::default(),
@@ -417,5 +436,9 @@ fn synchroniser(quiet: bool) -> Result<Bilan, String> {
         }
         file::Issue::Bloque(blocage) => return Err(message_blocage(blocage)),
     }
-    Ok(Bilan::Reussi)
+    if problemes.is_empty() {
+        Ok(Bilan::Reussi)
+    } else {
+        Ok(Bilan::Incomplet(problemes.join(" ; ")))
+    }
 }

@@ -249,3 +249,38 @@ fn login_vers_un_autre_serveur_delivre_un_nouveau_jeton() {
     let etat: Value = serde_json::from_slice(&fs::read(d.0.join("state.json")).unwrap()).unwrap();
     assert_eq!(etat["serveur"], s.url.as_str());
 }
+
+/// `inspect` conseille `login` : il doit réparer, même sans blocage noté.
+#[test]
+fn login_repare_des_empreintes_tronquees() {
+    let d = Temp::nouveau("fp-login");
+    fs::write(d.0.join("token"), "ancien").unwrap();
+    let dossier = d.0.join("sent/claude_code");
+    fs::create_dir_all(&dossier).unwrap();
+    fs::write(dossier.join("2026-11-20.fp"), "abc").unwrap();
+    let s = flux();
+    let inspect = maxxer(&nominal(), &d.0, None, &["inspect"]);
+    assert!(!inspect.status.success());
+    assert!(texte(&inspect.stderr).contains("maxxer login"));
+    let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &["login"]);
+    assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    let inspect = maxxer(&nominal(), &d.0, None, &["inspect"]);
+    assert!(inspect.status.success(), "{}", texte(&inspect.stderr));
+}
+
+#[test]
+fn login_met_a_jour_le_serveur_de_la_synchro_automatique() {
+    let d = Temp::nouveau("planifie-url");
+    fs::write(
+        d.0.join("planifie.json"),
+        r#"{"env":{"MAXXER_API_URL":"https://ancien.example"},"hooks":[],"tache":true}"#,
+    )
+    .unwrap();
+    let s = flux();
+    let sortie = maxxer(&nominal(), &d.0, Some(&s.url), &["login"]);
+    assert!(sortie.status.success(), "{}", texte(&sortie.stderr));
+    let note: Value =
+        serde_json::from_slice(&fs::read(d.0.join("planifie.json")).unwrap()).unwrap();
+    assert_eq!(note["env"]["MAXXER_API_URL"], s.url.as_str());
+    assert_eq!(note["tache"], true);
+}

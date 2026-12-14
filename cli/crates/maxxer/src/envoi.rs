@@ -5,7 +5,7 @@ use std::path::Path;
 
 use releve::{
     Arch, Client, Empreinte128, Envoi, Jour, MAX_EMPREINTES, MAX_RELEVES, Os, Outil, Releve,
-    SchemaV1, Semver, Sha256Hex, fusion_max,
+    SchemaV1, Semver, Sha256Hex, fusion_max, fusionner,
 };
 
 use crate::etat::{self, ErreurEtat, Etat};
@@ -85,11 +85,7 @@ pub fn reprendre(releves: &mut Vec<Releve>, mut r: Releve) {
     empreintes.append(&mut r.fingerprints.new);
     empreintes.sort_unstable();
     empreintes.dedup();
-    if let Some(f) = fusion_max(&r, connu) {
-        *connu = f;
-    } else {
-        *connu = r;
-    }
+    *connu = fusionner(&r, connu);
     connu.fingerprints.new = empreintes;
 }
 
@@ -191,4 +187,28 @@ fn capacite(r: &Releve, empreintes: &[Empreinte128], client: &Client) -> usize {
     let deux = taille(&[avec(r, &empreintes[..2])], client);
     let n = 1 + MAX_OCTETS.saturating_sub(une) / (deux - une);
     n.min(MAX_EMPREINTES).min(empreintes.len() - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Transcripts en partie purgés : les compteurs repris ne baissent pas, les
+    /// versions lues à l'instant restent.
+    #[test]
+    fn reprise_garde_les_compteurs_et_les_versions_recentes() {
+        let jour = Jour::try_from("2026-11-20").unwrap();
+        let mut repris = Releve::vide(jour.clone(), Outil::ClaudeCode, 1);
+        repris.human_messages = 9;
+        repris.fingerprints.new = vec![Empreinte128([2; 16])];
+        let mut lu = Releve::vide(jour, Outil::ClaudeCode, 2);
+        lu.human_messages = 4;
+        lu.fingerprints.new = vec![Empreinte128([1; 16]), Empreinte128([2; 16])];
+        let mut releves = vec![lu];
+        reprendre(&mut releves, repris);
+        assert_eq!(releves.len(), 1);
+        assert_eq!(releves[0].human_messages, 9);
+        assert_eq!(releves[0].parser.version, 2);
+        assert_eq!(releves[0].fingerprints.new.len(), 2);
+    }
 }

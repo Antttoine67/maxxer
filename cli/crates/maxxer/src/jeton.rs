@@ -5,6 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::etat::remplacer;
+
 const SERVICE: &str = "maxxer";
 const COMPTE: &str = "jeton-machine";
 
@@ -47,28 +49,19 @@ impl Systeme {
     }
 
     fn ecrire_fichier(&self, jeton: &str) -> io::Result<()> {
-        use std::io::Write;
         if let Some(parent) = self.fichier.parent() {
             fs::create_dir_all(parent)?;
         }
-        // Temporaire puis renommage : jamais de jeton tronqué.
-        let temporaire = self.fichier.with_extension("tmp");
-        match fs::remove_file(&temporaire) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        let mut options = fs::File::options();
-        options.write(true).create_new(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut fichier = options.open(&temporaire)?;
-        fichier.write_all(jeton.as_bytes())?;
-        fichier.sync_all()?;
-        drop(fichier);
-        fs::rename(&temporaire, &self.fichier)
+        let droits = Some(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        #[cfg(not(unix))]
+        let droits = None;
+        remplacer(
+            &self.fichier.with_extension("tmp"),
+            &self.fichier,
+            jeton.as_bytes(),
+            droits,
+        )
     }
 }
 

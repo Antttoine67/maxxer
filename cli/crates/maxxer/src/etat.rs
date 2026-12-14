@@ -14,7 +14,10 @@ use releve::{Empreinte128, Jour, Outil, Releve, Sha256Hex};
 use serde::{Deserialize, Serialize};
 
 /// Version du format de `state.json` comprise par ce binaire.
-pub const STATE_VERSION: u32 = 1;
+pub const STATE_VERSION: u32 = 2;
+/// Version écrite sans `reprise` : lisible par les binaires précédents. Avec une
+/// `reprise`, la version 2 les empêche de réécrire l'état en la perdant.
+const VERSION_SANS_REPRISE: u32 = 1;
 
 pub fn dossier_donnees() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("MAXXER_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -69,7 +72,7 @@ fn seq_initial() -> u64 {
 impl Default for Etat {
     fn default() -> Self {
         Etat {
-            state_version: STATE_VERSION,
+            state_version: VERSION_SANS_REPRISE,
             installation_id: None,
             blocage: None,
             refuse: None,
@@ -156,6 +159,19 @@ pub fn empreintes_envoyees(
     Ok(blocs.iter().map(|b| Empreinte128(*b)).collect())
 }
 
+/// Un fichier de `sent/` est-il abîmé ?
+pub fn empreintes_abimees(dossier: &Path) -> bool {
+    let Ok(outils) = fs::read_dir(dossier.join("sent")) else {
+        return false;
+    };
+    outils
+        .flatten()
+        .filter_map(|o| fs::read_dir(o.path()).ok())
+        .flat_map(|fichiers| fichiers.flatten())
+        .filter(|f| f.path().extension().is_some_and(|e| e == "fp"))
+        .any(|f| f.metadata().is_ok_and(|m| m.len() % 16 != 0))
+}
+
 fn chemin_empreintes(dossier: &Path, outil: Outil, jour: &Jour) -> PathBuf {
     dossier
         .join("sent")
@@ -215,7 +231,7 @@ pub fn remplacer(
 
 /// Crée le dossier de données, réservé au compte sous Unix. Celui de
 /// l'emplacement par défaut est refermé s'il était plus ouvert.
-fn preparer_dossier(dossier: &Path) -> io::Result<()> {
+pub fn preparer_dossier(dossier: &Path) -> io::Result<()> {
     let existait = dossier.is_dir();
     fs::create_dir_all(dossier)?;
     #[cfg(unix)]
@@ -232,7 +248,15 @@ fn preparer_dossier(dossier: &Path) -> io::Result<()> {
 }
 
 pub fn enregistrer(dossier: &Path, etat: &Etat) -> io::Result<()> {
-    let octets = serde_json::to_vec_pretty(etat).map_err(io::Error::other)?;
+    let etat = Etat {
+        state_version: if etat.reprise.is_empty() {
+            VERSION_SANS_REPRISE
+        } else {
+            STATE_VERSION
+        },
+        ..etat.clone()
+    };
+    let octets = serde_json::to_vec_pretty(&etat).map_err(io::Error::other)?;
     ecrire_atomique(&dossier.join("state.json"), &octets)
 }
 

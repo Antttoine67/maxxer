@@ -22,6 +22,16 @@ fn accepte(corps: &[u8]) -> Reponse {
     Some((200, json!({ "accepted_seq": envoi["seq"] }).to_string()))
 }
 
+fn erreur_du_contrat(statut: u16) -> String {
+    let code = match statut {
+        400 => "schema_invalid",
+        401 => "token_revoked",
+        409 => "seq_gap",
+        _ => "autre",
+    };
+    json!({ "error": { "code": code } }).to_string()
+}
+
 /// Serveur dont le comportement se change en cours de test : `0` accepte, `1`
 /// coupe la connexion, sinon répond ce statut.
 fn pilotable() -> (Serveur, Arc<Mutex<u16>>) {
@@ -31,11 +41,8 @@ fn pilotable() -> (Serveur, Arc<Mutex<u16>>) {
         0 => accepte(&r.corps),
         1 => None,
         // Au-delà de 1000 : le même statut sans le code d'erreur du contrat.
-        statut @ 1001.. => Some((statut - 1000, "<html>".to_owned())),
-        statut => Some((
-            statut,
-            json!({ "error": { "code": "code-du-contrat" } }).to_string(),
-        )),
+        statut @ 1001.. => Some((statut - 1000, json!({ "error": "Bad Request" }).to_string())),
+        statut => Some((statut, erreur_du_contrat(statut))),
     });
     (s, mode)
 }
@@ -381,12 +388,15 @@ fn une_erreur_definitive_se_voit_meme_en_silence() {
         assert_eq!(en_file(&d.0), ["1.json"]);
 
         // La commande suivante le rappelle, une synchro réussie l'efface.
+        // Un `login` sans effet ne l'efface pas.
+        let login = ok(maxxer(&nominal(), &d.0, Some(&s.url), &["login"]));
+        assert!(texte(&login.stdout).contains("déjà connectée"));
         let rappel = ok(maxxer(&nominal(), &d.0, None, &["inspect"]));
-        assert!(texte(&rappel.stderr).contains("dernière synchro a échoué"));
+        assert!(texte(&rappel.stderr).contains("problème à la dernière synchro"));
         *mode.lock().unwrap() = 0;
         ok(sync(&nominal(), &d.0, &s));
         let apres = ok(maxxer(&nominal(), &d.0, None, &["inspect"]));
-        assert!(!texte(&apres.stderr).contains("échoué"));
+        assert!(!texte(&apres.stderr).contains("problème"));
     }
 }
 
@@ -412,8 +422,8 @@ fn le_jeton_ne_part_pas_vers_un_autre_serveur() {
 
 #[test]
 fn etat_plus_recent_refuse_et_intact() {
-    let d = connectee("version-2");
-    let contenu = r#"{"state_version":2,"next_seq":"autre forme"}"#;
+    let d = connectee("version-3");
+    let contenu = r#"{"state_version":3,"next_seq":"autre forme"}"#;
     fs::write(d.0.join("state.json"), contenu).unwrap();
     let (s, _) = pilotable();
     for commande in ["inspect", "sync", "login"] {
@@ -466,7 +476,7 @@ fn login_apres_blocage_reprend_la_file() {
                 Some((200, json!({ "access_token": "neuf" }).to_string()))
             }
             (_, 0) => accepte(&r.corps),
-            (_, code) => Some((code, json!({ "error": { "code": "x" } }).to_string())),
+            (_, code) => Some((code, erreur_du_contrat(code))),
         });
         transcrire(&c.0, "a", "2026-11-20", 2);
         ok(sync(&c.0, &d.0, &s));
@@ -481,6 +491,8 @@ fn login_apres_blocage_reprend_la_file() {
             texte(&login.stderr).contains("n'ont pas pu être repris"),
             !repris
         );
+        // Un binaire plus ancien refuse cet état au lieu de perdre la reprise.
+        assert_eq!(etat(&d.0)["state_version"], if repris { 2 } else { 1 });
         let avant = s.recues().len();
         let montre = ok(maxxer(&c.0, &d.0, None, &["inspect"])).stdout;
         ok(sync(&c.0, &d.0, &s));
@@ -497,6 +509,7 @@ fn login_apres_blocage_reprend_la_file() {
         let nouvelles = e["releves"][0]["fingerprints"]["new"].as_array();
         assert_eq!(nouvelles.unwrap().len(), 5);
         assert!(etat(&d.0).get("reprise").is_none());
+        assert_eq!(etat(&d.0)["state_version"], 1);
         // Une seule fois.
         ok(sync(&c.0, &d.0, &s));
         assert_eq!(s.recues().len(), avant + 1);
@@ -543,4 +556,16 @@ fn dossier_de_donnees_prive_a_la_creation() {
     let _ = maxxer(&nominal(), &donnees, Some(&s.url), &["login"]);
     let mode = fs::metadata(&donnees).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+}
+
+/// Une lecture ratée n'arrête pas l'envoi, mais reste signalée ensuite.
+#[test]
+fn un_outil_illisible_est_rappele() {
+    let d = connectee("cursor-abime");
+    let (s, _) = pilotable();
+    fs::write(d.0.join("cursor.json"), "{").unwrap();
+    ok(sync(&nominal(), &d.0, &s));
+    assert_eq!(s.recues().len(), 1);
+    let rappel = ok(maxxer(&nominal(), &d.0, None, &["inspect"]));
+    assert!(texte(&rappel.stderr).contains("problème à la dernière synchro"));
 }

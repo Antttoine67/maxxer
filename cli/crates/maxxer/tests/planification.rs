@@ -321,3 +321,46 @@ fn proxy_et_chemins_absolus_notes() {
         absolu.join("settings.json").to_str().unwrap()
     );
 }
+
+/// Le proxy noté ne sert qu'à la tâche horaire, et seulement s'il n'y en a pas
+/// d'autre : ici il est injoignable.
+#[test]
+fn le_hook_ignore_le_proxy_note() {
+    let temp = machine("proxy-hook", 0);
+    let racine = &temp.0;
+    // L'environnement reçu par la synchro se lit dans /proc pendant que le
+    // serveur la fait attendre.
+    let (liberer, attente) = std::sync::mpsc::channel::<()>();
+    let serveur = Serveur::nouveau(move |_| {
+        let _ = attente.recv_timeout(Duration::from_secs(20));
+        Some((200, r#"{"accepted_seq":1}"#.to_owned()))
+    });
+    let mut c = commande(racine, &serveur.url, &["schedule", "install"]);
+    c.env("HTTPS_PROXY", "http://proxy.invalid:1");
+    assert!(lancer(c, "n\no\n").status.success());
+
+    let donnees = racine.join("donnees");
+    let environnement = || {
+        fs::read_dir("/proc").unwrap().flatten().find_map(|p| {
+            let ligne = fs::read(p.path().join("cmdline")).ok()?;
+            let env = texte(&fs::read(p.path().join("environ")).ok()?);
+            (texte(&ligne).contains("sync\0--quiet")
+                && env.contains(&format!("MAXXER_DATA_DIR={}\0", donnees.display())))
+            .then_some(env)
+        })
+    };
+    let dossier = donnees.to_str().unwrap();
+    for (args, attendu) in [
+        (vec!["planifie", "--detache", dossier], false),
+        (vec!["planifie", dossier], true),
+    ] {
+        let _ = fs::remove_file(donnees.join("state.json"));
+        let mut enfant = commande(racine, "", &args).spawn().unwrap();
+        attendre("synchro introuvable", || environnement().is_some());
+        let env = environnement().unwrap();
+        assert_eq!(env.contains("proxy.invalid"), attendu, "{args:?}");
+        liberer.send(()).unwrap();
+        enfant.wait().unwrap();
+        attendre("synchro trop longue", || environnement().is_none());
+    }
+}

@@ -12,7 +12,7 @@ use std::process::{Command, ExitCode, Stdio};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::etat::{ecrire_atomique, remplacer};
+use crate::etat::{ecrire_atomique, preparer_dossier, remplacer};
 
 /// Variables reprises à l'installation : la tâche et le hook n'ont pas
 /// l'environnement du terminal.
@@ -25,8 +25,8 @@ const DOSSIERS: [&str; 4] = [
     "GEMINI_CLI_HOME",
     "MAXXER_CURSOR_DIR",
 ];
-/// Reprises si elles existent, sinon laissées telles que le système les donne.
-const RESEAU_ET_SYSTEME: [&str; 9] = [
+/// Notées pour la tâche horaire, qui ne les reçoit pas toujours du système.
+const PROXYS: [&str; 8] = [
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -35,8 +35,8 @@ const RESEAU_ET_SYSTEME: [&str; 9] = [
     "https_proxy",
     "all_proxy",
     "no_proxy",
-    "XDG_CONFIG_HOME",
 ];
+const XDG: &str = "XDG_CONFIG_HOME";
 const TACHE: &str = "maxxer-sync";
 const AGENT: &str = "fr.maxxer.sync";
 /// Reconnaît nos hooks parmi ceux de l'utilisateur.
@@ -71,7 +71,8 @@ fn noter(dossier: &Path, reglages: &Reglages) -> Result<(), String> {
     let droits = Some(std::os::unix::fs::PermissionsExt::from_mode(0o600));
     #[cfg(not(unix))]
     let droits = None;
-    remplacer(&chemin.with_extension("tmp"), &chemin, &octets, droits)
+    preparer_dossier(dossier)
+        .and_then(|()| remplacer(&chemin.with_extension("tmp"), &chemin, &octets, droits))
         .map_err(|e| format!("écriture de planifie.json impossible : {e}"))
 }
 
@@ -102,7 +103,8 @@ pub fn installer(dossier: &Path) -> Result<(), String> {
     let mut reglages = lire_reglages(&dossier)?;
     reglages.env = VARIABLES
         .iter()
-        .chain(&RESEAU_ET_SYSTEME)
+        .chain(&PROXYS)
+        .chain([&XDG])
         .filter_map(|v| Some(((*v).to_owned(), std::env::var(v).ok()?)))
         .collect();
     for v in DOSSIERS {
@@ -146,6 +148,18 @@ pub fn installer(dossier: &Path) -> Result<(), String> {
         }
     }
     noter(&dossier, &reglages)
+}
+
+/// Après un `login` : la synchro automatique suit le serveur de la machine.
+pub fn suivre_serveur(dossier: &Path, adresse: &str) -> Result<(), String> {
+    let mut reglages = lire_reglages(dossier)?;
+    match reglages.env.get_mut("MAXXER_API_URL") {
+        Some(note) if note.trim_end_matches('/') != adresse => {
+            *note = adresse.to_owned();
+            noter(dossier, &reglages)
+        }
+        _ => Ok(()),
+    }
 }
 
 pub fn retirer(dossier: &Path) -> Result<(), String> {
@@ -203,7 +217,18 @@ pub fn lancer(dossier: &Path, detache: bool) -> ExitCode {
         for v in VARIABLES.iter().chain(&DOSSIERS) {
             commande.env_remove(v);
         }
-        commande.envs(&reglages.env);
+        // Le proxy du moment l'emporte sur celui de l'installation, qui n'est
+        // peut-être plus joignable. Le hook a l'environnement de l'utilisateur :
+        // il n'utilise jamais le proxy noté.
+        let proxy_present = PROXYS.iter().any(|v| std::env::var_os(v).is_some());
+        let garder = |v: &str| {
+            if PROXYS.contains(&v) {
+                !detache && !proxy_present
+            } else {
+                v != XDG || std::env::var_os(XDG).is_none()
+            }
+        };
+        commande.envs(reglages.env.iter().filter(|(v, _)| garder(v)));
         if !detache {
             let fin = commande.status().map_err(|e| e.to_string())?;
             return Ok(if fin.success() {
@@ -530,6 +555,16 @@ mod tests {
             action_windows(r"C:\a b\maxxer.exe", r"C:\d"),
             r#""C:\a b\maxxer.exe" planifie "C:\d""#
         );
+    }
+
+    /// Le jeton peut être dans le trousseau alors que le dossier n'existe plus.
+    #[test]
+    fn noter_cree_le_dossier_de_donnees() {
+        let racine = std::env::temp_dir().join(format!("maxxer-noter-{}", std::process::id()));
+        let dossier = racine.join("donnees");
+        noter(&dossier, &Reglages::default()).unwrap();
+        assert!(chemin_reglages(&dossier).is_file());
+        fs::remove_dir_all(&racine).unwrap();
     }
 
     #[test]

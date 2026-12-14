@@ -494,11 +494,9 @@ impl Releve {
 // Jamais en baisse (AD-16)
 // ---------------------------------------------------------------------------
 
-/// Fusionne le dernier relevé accepté et le relevé recalculé : chaque compteur
-/// vaut le maximum des deux. Rend `None` si rien n'a monté (le relevé ne doit
-/// pas partir) et si `actuel` n'a pas d'empreinte à envoyer. Les empreintes sont
-/// celles de `actuel` (déjà filtrées).
-pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
+/// Chaque compteur vaut le maximum des deux relevés ; versions, plan et limites
+/// viennent de `actuel`, à défaut de `ancien`. Les empreintes sont celles d'`actuel`.
+pub fn fusionner(ancien: &Releve, actuel: &Releve) -> Releve {
     let mut f = actuel.clone();
 
     let mut versions: Vec<Semver> = ancien.tool_versions.clone();
@@ -550,7 +548,15 @@ pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
     if f.rate_limits.is_none() {
         f.rate_limits = ancien.rate_limits.clone();
     }
+    f
+}
 
+/// Fusionne le dernier relevé accepté et le relevé recalculé : chaque compteur
+/// vaut le maximum des deux. Rend `None` si rien n'a monté (le relevé ne doit
+/// pas partir) et si `actuel` n'a pas d'empreinte à envoyer. Les empreintes sont
+/// celles de `actuel` (déjà filtrées).
+pub fn fusion_max(ancien: &Releve, actuel: &Releve) -> Option<Releve> {
+    let f = fusionner(ancien, actuel);
     // AD-16 : n'émettre que si un compteur a monté ou s'il reste des empreintes
     // à envoyer. Versions, version du parser, plan et limites ne comptent pas.
     let mut comparable = f.clone();
