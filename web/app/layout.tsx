@@ -26,6 +26,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <a href="/#classement">Classement</a>
             <a href="/#fonctionnement">Comment ça marche</a>
             <a href="/#confidentialite">Confidentialité</a>
+            <a href="/profil">Mon compte</a>
           </nav>
         </header>
         <div className="wrap">{children}</div>

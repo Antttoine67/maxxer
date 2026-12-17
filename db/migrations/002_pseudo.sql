@@ -1,3 +1,3 @@
--- Pseudo choisi à la validation, en attendant la connexion GitHub.
-ALTER TABLE device_requests ADD COLUMN IF NOT EXISTS pseudo text;
-ALTER TABLE machines ADD COLUMN IF NOT EXISTS pseudo text;
+-- Ajoutait `pseudo` à `device_requests` et `machines`, le temps que la connexion GitHub
+-- arrive. Vidé : rejoué à chaque démarrage, il recréait une colonne que 004 supprime
+-- aussitôt, et PostgreSQL finit par refuser (1 600 colonnes cumulées, supprimées comprises).

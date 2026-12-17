@@ -146,8 +146,8 @@ async function flagFall(tx: Query, key: unknown[], releve: any): Promise<void> {
     });
   if (!fell) return;
   await tx.query(
-    `INSERT INTO signals (player, type, day, strong)
-     SELECT pseudo, 'falling_totals', $2, false FROM machines WHERE id = $1 AND pseudo IS NOT NULL
+    `INSERT INTO signals (player_id, type, day, strong)
+     SELECT player_id, 'falling_totals', $2, false FROM machines WHERE id = $1
      ON CONFLICT DO NOTHING`,
     [key[0], releve.day],
   );

@@ -25,11 +25,10 @@ export function thresholds(): Thresholds | null {
   }
 }
 
-// Machine → joueur, avec le jour d'inscription (AD-28).
+// Joueur et jour d'inscription (AD-28) : la création du joueur.
 const JOINED = `
   joined AS (
-    SELECT pseudo AS player, min((created_at AT TIME ZONE 'UTC')::date) AS since
-    FROM machines WHERE pseudo IS NOT NULL GROUP BY pseudo
+    SELECT id AS player, (created_at AT TIME ZONE 'UTC')::date AS since FROM players
   )`;
 
 // Une machine reconnectée ou réinstallée renvoie les mêmes jours : maximum, pas
@@ -41,7 +40,7 @@ const DAYS = `${JOINED},
            d.day, d.tool, d.model,
            max(d.input_tokens + d.output_tokens + d.cache_write_tokens) AS tokens
     FROM machine_day_models d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
+    JOIN joined j ON j.player = m.player_id AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
     GROUP BY 1, 2, 3, 4, 5
   ),
@@ -50,7 +49,7 @@ const DAYS = `${JOINED},
            max(d.human_messages) AS messages, max(d.active_hours) AS active_hours,
            max(d.quick_gaps) AS quick_gaps, max(d.total_gaps) AS total_gaps
     FROM machine_days d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.pseudo AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
+    JOIN joined j ON j.player = m.player_id AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
     GROUP BY 1, 2, 3, 4
   ),
@@ -72,7 +71,7 @@ export async function recompute(db: Db, limits = thresholds()): Promise<void> {
     await tx.query("DELETE FROM scores");
     await tx.query(
       `WITH ${DAYS}
-       INSERT INTO scores
+       INSERT INTO scores (player_id, day, tool, raw_tokens, human_messages, piloted_tokens, formula_version)
        SELECT player, day, tool, tokens, messages,
               least(tokens, messages * $1::bigint) + div(greatest(tokens - messages * $1::bigint, 0), $2::bigint),
               $3::integer
@@ -84,31 +83,31 @@ export async function recompute(db: Db, limits = thresholds()): Promise<void> {
 }
 
 async function raise(tx: Query, t: Thresholds): Promise<void> {
-  const insert = "INSERT INTO signals (player, type, day, strong)";
+  const insert = "INSERT INTO signals (player_id, type, day, strong)";
   const once = "ON CONFLICT DO NOTHING";
   await tx.query(
-    `${insert} SELECT DISTINCT player, 'impossible_volume', day, true FROM scores WHERE raw_tokens > $1 ${once}`,
+    `${insert} SELECT DISTINCT player_id, 'impossible_volume', day, true FROM scores WHERE raw_tokens > $1 ${once}`,
     [t.maxDailyTokens],
   );
   // Le premier joueur à envoyer une empreinte en est réputé l'auteur. Après une
   // levée, seules les copies reçues depuis comptent à nouveau.
   await tx.query(
     `WITH mine AS (
-       SELECT m.pseudo AS player, f.fingerprint, min(f.seen_at) AS seen
+       SELECT m.player_id AS player, f.fingerprint, min(f.seen_at) AS seen
        FROM fingerprints f JOIN machines m ON m.id = f.machine_id
-       WHERE m.pseudo IS NOT NULL GROUP BY 1, 2
+       GROUP BY 1, 2
      ),
      ranked AS (
        SELECT player, seen, row_number() OVER (PARTITION BY fingerprint ORDER BY seen, player) > 1 AS copied FROM mine
      ),
      fresh AS (
        SELECT r.player, r.copied AND r.seen > coalesce(s.cleared_at, '-infinity') AS copied
-       FROM ranked r LEFT JOIN signals s ON s.player = r.player AND s.type = 'shared_fingerprints'
+       FROM ranked r LEFT JOIN signals s ON s.player_id = r.player AND s.type = 'shared_fingerprints'
      )
      ${insert}
      SELECT player, 'shared_fingerprints', '1970-01-01', true FROM fresh GROUP BY player
      HAVING count(*) FILTER (WHERE copied) >= $1 AND count(*) FILTER (WHERE copied) >= $2::numeric * count(*)
-     ON CONFLICT (player, type, day) DO UPDATE SET cleared_at = NULL`,
+     ON CONFLICT (player_id, type, day) DO UPDATE SET cleared_at = NULL`,
     [t.sharedMinimum, t.sharedShare],
   );
   // `restDays` jours consécutifs, chacun actif au moins `restHours` heures.
@@ -132,6 +131,7 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
 }
 
 export interface Signal {
+  /** Pseudo du joueur. */
   player: string;
   type: string;
   day: string;
@@ -140,16 +140,19 @@ export interface Signal {
 
 export async function openSignals(db: Db): Promise<Signal[]> {
   const { rows } = await db.query<Signal>(
-    `SELECT player, type, day::text AS day, strong FROM signals WHERE cleared_at IS NULL
-     ORDER BY player, type, day`,
+    `SELECT p.pseudo AS player, s.type, s.day::text AS day, s.strong
+     FROM signals s JOIN players p ON p.id = s.player_id WHERE s.cleared_at IS NULL
+     ORDER BY p.pseudo, s.type, s.day`,
   );
   return rows;
 }
 
-export async function clearSignals(db: Db, player: string, type: string): Promise<number> {
+/** Lève les signaux d'un type pour le joueur dont on donne le pseudo. */
+export async function clearSignals(db: Db, pseudo: string, type: string): Promise<number> {
   const { rows } = await db.query(
-    "UPDATE signals SET cleared_at = now() WHERE player = $1 AND type = $2 AND cleared_at IS NULL RETURNING 1",
-    [player, type],
+    `UPDATE signals SET cleared_at = now()
+     WHERE player_id = (SELECT id FROM players WHERE pseudo = $1) AND type = $2 AND cleared_at IS NULL RETURNING 1`,
+    [pseudo, type],
   );
   return rows.length;
 }

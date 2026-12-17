@@ -6,24 +6,79 @@ import { receiveReport } from "../modules/ingest.ts";
 import { activity, division, leaderboard } from "../modules/boards.ts";
 import { reviewSignals } from "../modules/admin.ts";
 import { openSignals, recompute, type Thresholds } from "../modules/score.ts";
-import { approve, deviceCode, deviceToken, sha256 } from "../modules/players.ts";
+import { callback, logout, startLogin, type Github } from "../modules/auth.ts";
+import { approve, deleteAccount, deviceCode, deviceToken, revoke, sha256 } from "../modules/players.ts";
 
 process.env.MAXXER_ADMIN_SECRET = "secret-de-test-0123456789";
+process.env.MAXXER_GITHUB_CLIENT_ID = "client-de-test";
+delete process.env.MAXXER_PUBLIC_URL;
 const db = await openDb(process.env.TEST_DATABASE_URL ?? "");
 // Base propre, même sur un PostgreSQL déjà utilisé par une exécution précédente.
-await db.query("TRUNCATE device_requests, machines, scores, signals RESTART IDENTITY CASCADE");
+await db.query("TRUNCATE players, sessions, device_requests, machines, scores, signals RESTART IDENTITY CASCADE");
 
+const SITE = "http://localhost";
 const post = (body: string, headers: Record<string, string> = {}) =>
-  new Request("http://localhost/x", { method: "POST", body, headers });
-const approval = (user_code: string, secret: string, pseudo = "kevin") =>
-  post(new URLSearchParams({ user_code, secret, pseudo }).toString());
+  new Request(`${SITE}/x`, { method: "POST", body, headers });
+/** Un formulaire du site, envoyé avec la session donnée. */
+const submit = (fields: Record<string, string>, session?: string, origin: string | null = SITE) =>
+  post(new URLSearchParams(fields).toString(), {
+    ...(origin ? { Origin: origin } : {}),
+    ...(session ? { Cookie: `maxxer_session=${session}` } : {}),
+  });
+
+/** Faux GitHub : ou bien un utilisateur, ou bien une erreur à l'échange. */
+const fakeGithub = (user: { id: number; login: string } | "error"): Github => ({
+  async exchange(code) {
+    if (user === "error" || code !== "bon-code") throw new Error("refusé");
+    return "jeton-github";
+  },
+  async user(token) {
+    assert.equal(token, "jeton-github");
+    return user as { id: number; login: string };
+  },
+});
+
+const loginPathDevice = "/api/v1/auth/github?retour=%2Fdevice";
+const setCookies = (response: Response) => response.headers.getSetCookie();
+const cookieValue = (response: Response, name: string) =>
+  setCookies(response).find((c) => c.startsWith(`${name}=`))?.split(";")[0].slice(name.length + 1);
+
+/** Départ puis retour d'OAuth ; renvoie la réponse du retour. */
+async function oauth(github: Github, query = "", change: (q: URLSearchParams) => void = () => {}, extra = "") {
+  const start = startLogin(new Request(`${SITE}/api/v1/auth/github${query}`));
+  assert.equal(start.status, 303);
+  const pending = cookieValue(start, "maxxer_oauth")!;
+  const back = new URLSearchParams({ code: "bon-code", state: new URL(start.headers.get("location")!).searchParams.get("state")! });
+  change(back);
+  return callback(
+    db,
+    new Request(`${SITE}/api/v1/auth/github/callback?${back}`, { headers: { Cookie: `maxxer_oauth=${pending}${extra}` } }),
+    github,
+  );
+}
+
+/** Ids GitHub inventés, un par pseudo. */
+const githubIds = new Map<string, number>();
+
+async function connect(pseudo: string, query = ""): Promise<string> {
+  if (!githubIds.has(pseudo)) githubIds.set(pseudo, 1000 + githubIds.size);
+  const response = await oauth(fakeGithub({ id: githubIds.get(pseudo)!, login: pseudo }), query);
+  assert.equal(response.status, 303);
+  return cookieValue(response, "maxxer_session")!;
+}
+
+async function requestCode(os = "a") {
+  const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: os.repeat(64) };
+  return (await deviceCode(db, post(JSON.stringify(demand)))).json();
+}
 
 async function login(pseudo = "kevin", os = "a"): Promise<string> {
-  const demand = { installation_id: "00000000-0000-4000-8000-000000000000", os_fingerprint: os.repeat(64) };
-  const code = await (await deviceCode(db, post(JSON.stringify(demand)))).json();
+  const session = await connect(pseudo);
+  const code = await requestCode(os);
   const ask = () => deviceToken(db, post(JSON.stringify({ device_code: code.device_code })));
   assert.equal((await (await ask()).json()).error, "authorization_pending");
-  assert.equal((await approve(db, approval(code.user_code, process.env.MAXXER_ADMIN_SECRET!, pseudo))).status, 200);
+  const approved = await approve(db, submit({ user_code: code.user_code }, session));
+  assert.equal(approved.headers.get("location"), "/device?etat=valide");
   const { access_token } = await (await ask()).json();
   assert.equal((await (await ask()).json()).error, "expired_token");
   return access_token;
@@ -110,7 +165,11 @@ async function play(pseudo: string, change: (releve: any) => void = () => {}, os
   assert.equal(response.status, 200);
 }
 
-const reset = () => db.query("TRUNCATE machines, scores, signals RESTART IDENTITY CASCADE");
+const reset = async () => {
+  // Sans RESTART IDENTITY : un nouveau joueur ne reprend pas l'id d'un ancien, ni son quota d'essais en mémoire.
+  await db.query("TRUNCATE players, sessions, device_requests, machines, scores, signals CASCADE");
+  githubIds.clear();
+};
 const raised = async () => (await openSignals(db)).map((s) => `${s.player} ${s.type}`);
 
 test("classement : après l'inscription seulement, sans compter deux fois", async () => {
@@ -138,7 +197,9 @@ test("score : l'usage Cursor vu par deux machines compte une fois", async () => 
     await play("claude", () => {}, os);
   }
   await recompute(db, LIMITS);
-  const { rows } = await db.query("SELECT player, tool, raw_tokens FROM scores ORDER BY player");
+  const { rows } = await db.query(
+    "SELECT p.pseudo AS player, s.tool, s.raw_tokens FROM scores s JOIN players p ON p.id = s.player_id ORDER BY p.pseudo",
+  );
   assert.deepEqual(
     rows.map((r) => [r.player, r.tool, Number(r.raw_tokens)]),
     [["claude", "claude_code", 204], ["deux", "cursor", 102]],
@@ -243,7 +304,7 @@ test("signaux : jours consécutifs, levée durable puis nouvelle preuve", async 
   await reset();
   const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
   const token = await login("marathon");
-  await db.query("UPDATE machines SET created_at = now() - interval '10 days'");
+  await db.query("UPDATE players SET created_at = now() - interval '10 days'");
   let previous: string | null = null;
   const send = async (seq: number, back: number) => {
     const body = JSON.parse(envoi(seq, previous, 100 + seq, day(back)));
@@ -279,10 +340,248 @@ test("signaux : jours consécutifs, levée durable puis nouvelle preuve", async 
   assert.deepEqual(await raised(), ["copieur shared_fingerprints"]);
 });
 
+const players = async () =>
+  (await db.query("SELECT github_id::int AS github_id, pseudo, source, created_at::date = current_date AS today FROM players ORDER BY github_id")).rows;
+const count = async (table: string) => Number((await db.query(`SELECT count(*) AS n FROM ${table}`)).rows[0].n);
+
+test("connexion GitHub : premier passage, nouveau nom, login repris", async () => {
+  await reset();
+  const first = await oauth(fakeGithub({ id: 42, login: "kevin" }));
+  assert.equal(first.status, 303);
+  assert.equal(first.headers.get("location"), "/");
+  const session = setCookies(first).find((c) => c.startsWith("maxxer_session="))!;
+  assert.match(session, /HttpOnly/);
+  assert.match(session, /SameSite=Lax/);
+  assert.doesNotMatch(session, /Secure/, "pas de Secure en http local");
+  assert.ok(setCookies(first).some((c) => /^maxxer_oauth=;.*Max-Age=0/.test(c)), "cookie de départ effacé");
+  assert.deepEqual(await players(), [{ github_id: 42, pseudo: "kevin", source: "direct", today: true }]);
+  assert.equal(await count("sessions"), 1);
+
+  await oauth(fakeGithub({ id: 42, login: "kevin2" }), "?source=card");
+  assert.deepEqual(await players(), [{ github_id: 42, pseudo: "kevin2", source: "direct", today: true }]);
+
+  // id 42 s'appelle maintenant `bob` chez nous ; sur GitHub il a changé, et id 7 a repris `bob`.
+  await oauth(fakeGithub({ id: 42, login: "bob" }));
+  await oauth(fakeGithub({ id: 7, login: "bob" }));
+  assert.deepEqual((await players()).map((p) => [p.github_id, p.pseudo]), [[7, "bob"], [42, "github-42"]]);
+
+  // Même nom à la casse près : id 9 se connecte en `BOB`, id 7 libère le nom.
+  await oauth(fakeGithub({ id: 9, login: "BOB" }));
+  assert.deepEqual(
+    (await players()).map((p) => [p.github_id, p.pseudo]),
+    [[7, "github-7"], [9, "BOB"], [42, "github-42"]],
+  );
+});
+
+test("connexion GitHub : refus, échange en erreur, state faux ou absent", async () => {
+  await reset();
+  const failures = [
+    await oauth(fakeGithub({ id: 1, login: "refus" }), "", (q) => {
+      q.delete("code");
+      q.set("error", "access_denied");
+    }),
+    await oauth(fakeGithub("error")),
+    await oauth(fakeGithub({ id: 1, login: "faux" }), "", (q) => q.set("state", "autre")),
+    await oauth(fakeGithub({ id: 1, login: "absent" }), "", (q) => q.delete("state")),
+    await callback(db, new Request(`${SITE}/api/v1/auth/github/callback?code=bon-code&state=x`), fakeGithub({ id: 1, login: "sans" })),
+  ];
+  for (const response of failures) {
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("location"), "/connexion?echec=1");
+    assert.ok(!setCookies(response).some((c) => c.startsWith("maxxer_session=")));
+  }
+  assert.equal(await count("players"), 0);
+  assert.equal(await count("sessions"), 0);
+});
+
+test("connexion GitHub : source posée à la création seulement, retour sûr", async () => {
+  await reset();
+  await oauth(fakeGithub({ id: 1, login: "defi" }), "?source=challenge");
+  await oauth(fakeGithub({ id: 1, login: "defi" }), "?source=card");
+  await oauth(fakeGithub({ id: 2, login: "inconnue" }), "?source=pub");
+  await oauth(fakeGithub({ id: 3, login: "absente" }));
+  assert.deepEqual((await players()).map((p) => p.source), ["challenge", "direct", "direct"]);
+
+  const back = async (retour: string) =>
+    (await oauth(fakeGithub({ id: 1, login: "defi" }), `?retour=${encodeURIComponent(retour)}`)).headers.get("location");
+  assert.equal(await back("/device"), "/device");
+  assert.equal(await back("//ailleurs.example/x"), "/");
+  assert.equal(await back("/\\ailleurs.example"), "/");
+  assert.equal(await back("https://ailleurs.example/"), "/");
+
+  // Une nouvelle connexion remplace la session présentée.
+  const before = await connect("defi");
+  await oauth(fakeGithub({ id: 1, login: "defi" }), "", () => {}, `; maxxer_session=${before}`);
+  assert.equal((await approve(db, submit({ user_code: "AAAA-BBBB" }, before))).headers.get("location"), loginPathDevice);
+});
+
+test("connexion GitHub : adresse publique en https, cookies Secure, portée vide", async () => {
+  process.env.MAXXER_PUBLIC_URL = "https://maxxer.example";
+  try {
+    const start = startLogin(new Request("http://interne:3000/api/v1/auth/github?source=readme"));
+    const target = new URL(start.headers.get("location")!);
+    assert.equal(target.origin + target.pathname, "https://github.com/login/oauth/authorize");
+    assert.equal(target.searchParams.get("redirect_uri"), "https://maxxer.example/api/v1/auth/github/callback");
+    assert.equal(target.searchParams.get("scope"), "");
+    assert.match(setCookies(start)[0], /^maxxer_oauth=.*HttpOnly; SameSite=Lax; Secure$/);
+    const foreign = submit({}, undefined, "http://interne:3000");
+    assert.equal((await logout(db, foreign)).status, 403, "seule l'origine publique est acceptée");
+  } finally {
+    delete process.env.MAXXER_PUBLIC_URL;
+  }
+});
+
+test("déconnexion : session effacée, cookie vidé", async () => {
+  await reset();
+  const session = await connect("kevin");
+  const response = await logout(db, submit({}, session));
+  assert.equal(response.status, 303);
+  assert.ok(setCookies(response).some((c) => /^maxxer_session=;.*Max-Age=0/.test(c)));
+  assert.equal(await count("sessions"), 0);
+  assert.equal((await approve(db, submit({ user_code: "AAAA-BBBB" }, session))).headers.get("location"), loginPathDevice);
+});
+
+test("validation : machine au joueur, sans connexion, code invalide", async () => {
+  await reset();
+  const token = await login("kevin");
+  const { rows } = await db.query(
+    "SELECT p.pseudo FROM machines m JOIN players p ON p.id = m.player_id WHERE m.token_hash = $1",
+    [sha256(token)],
+  );
+  assert.deepEqual(rows, [{ pseudo: "kevin" }]);
+
+  const code = await requestCode();
+  const anonymous = await approve(db, submit({ user_code: code.user_code }));
+  assert.equal(anonymous.status, 303);
+  assert.equal(anonymous.headers.get("location"), loginPathDevice);
+  assert.equal((await db.query("SELECT approved FROM device_requests")).rows[0].approved, false);
+
+  const session = await connect("kevin");
+  const refused = async (user_code: string) =>
+    assert.equal((await approve(db, submit({ user_code }, session))).headers.get("location"), "/device?etat=refuse");
+  await refused("ZZZZ-ZZZZ");
+  await db.query("UPDATE device_requests SET expires_at = now() - interval '1 second'");
+  await refused(code.user_code);
+  const again = await requestCode();
+  assert.equal((await approve(db, submit({ user_code: again.user_code.toLowerCase() }, session))).headers.get("location"), "/device?etat=valide");
+  await refused(again.user_code);
+  assert.equal(await count("machines"), 1, "aucune machine de plus avant device/token");
+});
+
+test("révocation : envois refusés, machine d'autrui intacte", async () => {
+  await reset();
+  const mine = await login("alice");
+  const theirs = await login("bruno");
+  const alice = await connect("alice");
+  const ids = (await db.query("SELECT m.id::text AS id, p.pseudo FROM machines m JOIN players p ON p.id = m.player_id ORDER BY m.id")).rows;
+  const [aliceMachine, brunoMachine] = ids.map((r) => r.id);
+
+  const other = await revoke(db, submit({ machine: brunoMachine }, alice));
+  assert.equal(other.headers.get("location"), "/profil?etat=introuvable");
+  const own = await revoke(db, submit({ machine: aliceMachine }, alice));
+  assert.equal(own.headers.get("location"), "/profil?etat=revoquee");
+  assert.deepEqual((await db.query("SELECT revoked FROM machines ORDER BY id")).rows.map((r) => r.revoked), [true, false]);
+
+  const send = (token: string) => receiveReport(db, post(envoi(1, null, 10), { Authorization: `Bearer ${token}` }));
+  const refused = await send(mine);
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).error.code, "token_revoked");
+  assert.equal((await send(theirs)).status, 200);
+});
+
+test("suppression du compte : confirmation, puis plus aucune ligne liée", async () => {
+  await reset();
+  const token = await login("partant");
+  const first = envoi(1, null, 500, today);
+  await receiveReport(db, post(first, { Authorization: `Bearer ${token}` }));
+  // Cumul en baisse : un signal.
+  await receiveReport(db, post(envoi(2, sha256(first), 5, today), { Authorization: `Bearer ${token}` }));
+  await play("reste");
+  const session = await connect("partant");
+  await requestCode();
+  const pending = await requestCode();
+  await approve(db, submit({ user_code: pending.user_code }, session));
+  await recompute(db, LIMITS);
+  assert.deepEqual((await leaderboard(db)).map((p) => p.pseudo).sort(), ["partant", "reste"]);
+  assert.deepEqual(await raised(), ["partant falling_totals"]);
+
+  // Lignes liées à `partant`, directement ou par ses machines.
+  const id = (await db.query("SELECT id FROM players WHERE pseudo = 'partant'")).rows[0].id;
+  const byMachine = "machine_id IN (SELECT id FROM machines WHERE player_id = $1)";
+  const linked = async () => {
+    const tables = {
+      players: "SELECT count(*) AS n FROM players WHERE id = $1",
+      sessions: "SELECT count(*) AS n FROM sessions WHERE player_id = $1",
+      device_requests: "SELECT count(*) AS n FROM device_requests WHERE player_id = $1",
+      machines: "SELECT count(*) AS n FROM machines WHERE player_id = $1",
+      reports: `SELECT count(*) AS n FROM reports WHERE ${byMachine}`,
+      machine_days: `SELECT count(*) AS n FROM machine_days WHERE ${byMachine}`,
+      machine_day_models: `SELECT count(*) AS n FROM machine_day_models WHERE ${byMachine}`,
+      fingerprints: `SELECT count(*) AS n FROM fingerprints WHERE ${byMachine}`,
+      scores: "SELECT count(*) AS n FROM scores WHERE player_id = $1",
+      signals: "SELECT count(*) AS n FROM signals WHERE player_id = $1",
+    };
+    const counts: Record<string, number> = {};
+    for (const [table, sql] of Object.entries(tables)) counts[table] = Number((await db.query(sql, [id])).rows[0].n);
+    return counts;
+  };
+  const before = await linked();
+  for (const [table, n] of Object.entries(before)) assert.ok(n > 0, `${table} a des lignes avant`);
+  const others = (await count("machines")) - before.machines;
+
+  const unconfirmed = await deleteAccount(db, submit({}, session));
+  assert.equal(unconfirmed.headers.get("location"), "/profil?etat=confirmer");
+  assert.deepEqual(await linked(), before, "sans confirmation, rien n'est effacé");
+
+  const response = await deleteAccount(db, submit({ confirm: "yes" }, session));
+  assert.equal(response.headers.get("location"), "/");
+  assert.ok(setCookies(response).some((c) => /^maxxer_session=;.*Max-Age=0/.test(c)));
+  assert.ok(Object.values(await linked()).every((n) => n === 0), "plus aucune ligne liée");
+  assert.equal(await count("machines"), others, "les machines des autres restent");
+  await recompute(db, LIMITS);
+  assert.deepEqual((await leaderboard(db)).map((p) => p.pseudo), ["reste"]);
+});
+
+test("POST d'un autre site : refus 403, rien modifié", async () => {
+  await reset();
+  await login("cible");
+  const session = await connect("cible");
+  const code = await requestCode();
+  const machine = (await db.query("SELECT id::text AS id FROM machines")).rows[0].id;
+  for (const origin of [null, "https://ailleurs.example"]) {
+    const statuses = [
+      (await approve(db, submit({ user_code: code.user_code }, session, origin))).status,
+      (await revoke(db, submit({ machine }, session, origin))).status,
+      (await deleteAccount(db, submit({ confirm: "yes" }, session, origin))).status,
+      (await logout(db, submit({}, session, origin))).status,
+    ];
+    assert.deepEqual(statuses, [403, 403, 403, 403]);
+  }
+  assert.equal((await db.query("SELECT approved FROM device_requests")).rows[0].approved, false);
+  assert.equal((await db.query("SELECT revoked FROM machines")).rows[0].revoked, false);
+  assert.equal(await count("players"), 1);
+  assert.equal(await count("sessions"), 2);
+});
+
+// Avant-dernier : il épuise le quota d'essais de code du joueur.
+test("validation : dix codes faux en une minute, puis refus", async () => {
+  await reset();
+  const session = await connect("devin");
+  const code = await requestCode();
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await approve(db, submit({ user_code: "ZZZZ-ZZZZ" }, session))).headers.get("location"), "/device?etat=refuse");
+  }
+  assert.equal((await approve(db, submit({ user_code: code.user_code }, session))).headers.get("location"), "/device?etat=attente");
+  assert.equal((await db.query("SELECT approved FROM device_requests")).rows[0].approved, false);
+  // Un autre joueur n'est pas touché.
+  const other = await connect("autre");
+  assert.equal((await approve(db, submit({ user_code: code.user_code }, other))).headers.get("location"), "/device?etat=valide");
+});
+
 // En dernier : il épuise le quota d'essais du processus.
 test("secret administrateur : dix échecs puis tout est refusé une minute", async () => {
-  const attempt = async (secret: string) => (await approve(db, approval("AAAA-BBBB", secret))).status;
-  assert.equal(await attempt(process.env.MAXXER_ADMIN_SECRET!), 404);
+  const attempt = async (secret: string) => (await reviewSignals(db, post(new URLSearchParams({ secret }).toString()))).status;
+  assert.equal(await attempt(process.env.MAXXER_ADMIN_SECRET!), 200);
   for (let i = 0; i < 10; i++) assert.equal(await attempt("mauvais"), 403);
   assert.equal(await attempt(process.env.MAXXER_ADMIN_SECRET!), 403);
 });

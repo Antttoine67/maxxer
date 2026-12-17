@@ -21,8 +21,9 @@ n'envoie que des chiffres ; le site les reçoit, calcule un score et affiche les
 Il faut un serveur dans l'Union européenne avec Node 22, PostgreSQL, HTTPS et une adresse web.
 La marche à suivre est dans [`web/README.md`](web/README.md).
 
-État : essayé en local seulement, à réserver à quelques personnes de confiance. Il manque encore la
-suppression de compte et la connexion GitHub.
+État : essayé en local seulement, à réserver à quelques personnes de confiance. Les joueurs se connectent avec
+GitHub, valident leurs machines et peuvent supprimer leur compte ; il faut une application OAuth GitHub
+(voir [`web/README.md`](web/README.md#connexion-github)).
 
 ## Organisation du dossier
 

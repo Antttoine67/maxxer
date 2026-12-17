@@ -28,18 +28,20 @@ export async function leaderboard(db: Db, filter: Filter = {}): Promise<Player[]
   // Open : un signal fort, ou deux signaux faibles de types différents.
   const { rows } = await db.query(`
     WITH flagged AS (
-      SELECT player FROM signals WHERE cleared_at IS NULL GROUP BY player
+      SELECT player_id FROM signals WHERE cleared_at IS NULL GROUP BY player_id
       HAVING bool_or(strong) OR count(DISTINCT type) >= 2
     )
-    SELECT s.player, sum(s.piloted_tokens) AS tokens, sum(s.human_messages) AS messages,
-           bool_or(f.player IS NOT NULL) AS open
-    FROM (SELECT * FROM scores WHERE ${where}) s LEFT JOIN flagged f USING (player)
-    GROUP BY s.player
-    ORDER BY tokens DESC, s.player`, params);
+    SELECT p.pseudo AS player, sum(s.piloted_tokens) AS tokens, sum(s.human_messages) AS messages,
+           bool_or(f.player_id IS NOT NULL) AS open
+    FROM (SELECT * FROM scores WHERE ${where}) s JOIN players p ON p.id = s.player_id
+    LEFT JOIN flagged f ON f.player_id = s.player_id
+    GROUP BY p.id, p.pseudo
+    ORDER BY tokens DESC, p.pseudo`, params);
   const split = await db.query(`
-    SELECT player, tool, sum(piloted_tokens) AS tokens FROM scores WHERE ${where}
-    GROUP BY player, tool HAVING sum(piloted_tokens) > 0
-    ORDER BY tokens DESC, tool`, params);
+    SELECT p.pseudo AS player, s.tool, sum(s.piloted_tokens) AS tokens
+    FROM (SELECT * FROM scores WHERE ${where}) s JOIN players p ON p.id = s.player_id
+    GROUP BY p.pseudo, s.tool HAVING sum(s.piloted_tokens) > 0
+    ORDER BY tokens DESC, s.tool`, params);
   const tools = new Map<string, ToolPoints[]>();
   for (const r of split.rows) {
     const list = tools.get(r.player) ?? [];
@@ -67,11 +69,11 @@ export function division(index: number, total: number): (typeof DIVISIONS)[numbe
 /** Points par jour de chaque joueur sur les `days` derniers jours (UTC), du plus ancien au plus récent. */
 export async function activity(db: Db, days: number, tool?: string): Promise<Map<string, number[]>> {
   const { rows } = await db.query(
-    `SELECT player, ((now() AT TIME ZONE 'UTC')::date - day) AS age, sum(piloted_tokens) AS tokens
-     FROM scores
-     WHERE day > (now() AT TIME ZONE 'UTC')::date - $1::integer AND day <= (now() AT TIME ZONE 'UTC')::date
-       AND ($2::text IS NULL OR tool = $2)
-     GROUP BY player, age`,
+    `SELECT p.pseudo AS player, ((now() AT TIME ZONE 'UTC')::date - s.day) AS age, sum(s.piloted_tokens) AS tokens
+     FROM scores s JOIN players p ON p.id = s.player_id
+     WHERE s.day > (now() AT TIME ZONE 'UTC')::date - $1::integer AND s.day <= (now() AT TIME ZONE 'UTC')::date
+       AND ($2::text IS NULL OR s.tool = $2)
+     GROUP BY p.pseudo, age`,
     [days, tool ?? null],
   );
   const series = new Map<string, number[]>();

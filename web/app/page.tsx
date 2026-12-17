@@ -174,7 +174,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ p
           </li>
           <li>
             <h3>Connecte</h3>
-            <p>Donne-lui l’adresse du site, puis valide ta machine avec ton pseudo.</p>
+            <p>Lance la connexion, puis valide le code affiché une fois connecté avec GitHub.</p>
             <code>maxxer login</code>
           </li>
           <li>
