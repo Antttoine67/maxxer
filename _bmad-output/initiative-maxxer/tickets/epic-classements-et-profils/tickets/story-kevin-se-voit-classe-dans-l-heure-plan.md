@@ -3,7 +3,7 @@ title: 'Kevin se voit classé dans l''heure'
 type: feature
 ticket: '2'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: 'dcb4f18bc100bdf302b9d54d23637bcb6e4788b4'
 route: full
 route_source: auto
