@@ -7,6 +7,7 @@ sources: []
 companions: []
 after: []
 refined: true
+status: done
 risk: high
 ---
 
@@ -33,3 +34,7 @@ Le classement Ranked reste propre même quand des joueurs gonflent leurs fichier
 - parent — _bmad-output/initiative-maxxer/initiative-maxxer.md, section Requirements (R2)
 - prd — _bmad-output/initiative-maxxer/prd-maxxer/prd-maxxer.md, section Epic map (E02)
 - architecture — _bmad-output/initiative-maxxer/arch-spine-maxxer/arch-spine-maxxer.md, section Capability map
+
+## Notes
+
+- Decision: 2026-12-17 — epic clos par le créateur : les cinq stories vérifiées contre le code et les tests (10 tests verts sur PGlite et sur PostgreSQL 18) ; le reste à faire est dans deferred-work.md.
