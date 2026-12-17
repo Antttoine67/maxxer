@@ -3,7 +3,7 @@ title: 'Installer un maxxer signé et le garder à jour'
 type: feature
 ticket: '5'
 created: '2026-12-17'
-status: draft
+status: ready-for-dev
 baseline_revision: ''
 route: full
 route_source: auto
@@ -22,10 +22,10 @@ context:
 
 **Traces:** R9
 
-**Problem:** Aucun binaire n'est publié : il faut compiler maxxer depuis les sources, et rien ne permet de le garder à jour.
+**Problem:** Aucun binaire n'est publié : il faut installer Rust et compiler maxxer, et rien ne permet de le garder à jour. Le concurrent s'installe en une commande (`npx`) : c'est la première porte à ouvrir.
 
 **Approach:**
-- **Publication :** un tag `v*` sur le dépôt public `Antttoine67/maxxer` lance une CI qui construit quatre binaires (Linux, Windows, macOS ARM et Intel) et vérifie leur déterminisme. Elle les signe avec minisign dans un environnement protégé, puis publie une release complète, ou rien.
+- **Publication :** un tag `v*` sur le dépôt public `Antttoine67/maxxer` lance une CI qui construit quatre binaires (Linux, Windows, macOS ARM et Intel) et vérifie leur déterminisme. Elle les signe avec minisign dans un environnement protégé, puis publie une release complète, ou rien. La release contient aussi `install.sh` (Linux, macOS) et `install.ps1` (Windows), qui installent maxxer en une commande dans un dossier de l'utilisateur.
 - **Mise à jour :** `maxxer self-update` résout la dernière release, télécharge la signature puis le binaire de sa propre cible, et les vérifie avec les clés publiques compilées dans le binaire (AD-22). Il ne remplace le binaire que si tout est valide.
 
 ## Boundaries & Constraints
@@ -39,7 +39,9 @@ context:
 - **Réseau :** `https` uniquement. Redirections suivies à la main : 3 sauts au plus, hôte exactement `github.com` ou finissant par `.githubusercontent.com`. Signature de 4 Kio au plus, binaire de 64 Mio au plus. Tout le code réseau reste dans `reseau.rs`.
 - **Secrets :** la clé privée et son mot de passe ne vivent que dans l'environnement GitHub `release`, protégé par l'approbation du créateur. Seul le job de publication y accède.
 
-**Never:** signature payante (Authenticode, notarisation Apple) ; script `curl | sh` ; mise à jour sans commande explicite ; surcharge de l'URL ou de la clé dans un binaire de production ; `pull_request_target`, `workflow_dispatch` ou cache dans le workflow de release ; release publiée incomplète.
+- **Installation en une commande :** `install.sh` et `install.ps1` téléchargent depuis la dernière release le binaire de la machine, vérifient sa somme dans `SHA256SUMS` et, si `minisign` est présent, sa signature. Ils installent sans droits administrateur dans un dossier de l'utilisateur (`~/.local/bin`, `%LOCALAPPDATA%\maxxer`) et disent comment l'ajouter au `PATH`.
+
+**Never:** signature payante (Authenticode, notarisation Apple) ; installation qui demande `sudo` ou les droits administrateur ; mise à jour sans commande explicite ; surcharge de l'URL ou de la clé dans un binaire de production ; `pull_request_target`, `workflow_dispatch` ou cache dans le workflow de release ; release publiée incomplète.
 
 ## I/O & Edge-Case Matrix
 
@@ -55,14 +57,16 @@ context:
 | R9 | Redirection étrangère | `Location` vers un autre hôte, ou en `http` | refus | ancien binaire intact |
 | R9 | Trop gros ou coupé | binaire de plus de 64 Mio, réponse tronquée, réseau coupé | erreur claire | ancien binaire intact |
 | R9 | Dossier protégé | binaire dans un dossier non inscriptible | message qui indique les droits nécessaires | ancien binaire intact |
-| R9 | Release CI | tag `v0.1.0` égal à la version de `Cargo.toml` | release publique de 9 fichiers : 4 binaires, 4 signatures, `SHA256SUMS` | tag différent de la version, ou cible en échec : rien n'est publié |
+| R9 | Installation en une commande | `curl -fsSL …/releases/latest/download/install.sh \| sh` sur Linux ou macOS, `irm …/install.ps1 \| iex` sur Windows | maxxer installé dans le dossier de l'utilisateur ; `maxxer --version` répond | somme fausse : rien n'est installé ; système non publié : message clair |
+| R9 | Release CI | tag `v0.1.0` égal à la version de `Cargo.toml` | release publique de 11 fichiers : 4 binaires, 4 signatures, `install.sh`, `install.ps1`, `SHA256SUMS` qui couvre binaires et scripts | tag différent de la version, ou cible en échec : rien n'est publié |
 | R9 | Déterminisme | deux builds du même commit dans deux dossiers différents | mêmes sommes, sinon la release échoue | — |
 
 **Décisions (2026-12-17, créateur) :**
 - Aucune signature payante. Windows affichera « éditeur inconnu » (SmartScreen), et le README explique comment autoriser le binaire sur macOS.
 - Le dépôt entier devient public sur GitHub sous `Antttoine67/maxxer`. GitLab reste le dépôt de travail.
+- L'installation en une commande entre dans la story (après l'analyse du concurrent claudeusage.com).
 
-**Proposé au créateur, à confirmer :** l'exigence 2 du ticket (« même tag reconstruit → mêmes sommes ») devient : reproductible bit à bit sous Linux, construit dans un conteneur épinglé que chacun peut rejouer ; vérifiée comme déterministe sous Windows et macOS, avec l'image du runner notée dans la release. Raison : les compilateurs C et les linkers des runners Windows et macOS changent avec les images de GitHub.
+**Décision (2026-12-17, créateur, approbation du plan) :** l'exigence 2 du ticket (« même tag reconstruit → mêmes sommes ») devient : reproductible bit à bit sous Linux, construit dans un conteneur épinglé que chacun peut rejouer ; vérifiée comme déterministe sous Windows et macOS, avec l'image du runner notée dans la release. Raison : les compilateurs C et les linkers des runners Windows et macOS changent avec les images de GitHub.
 
 </frozen-after-approval>
 
@@ -83,7 +87,7 @@ context:
 **Execution:**
 - [ ] `cli/Cargo.toml`, `cli/crates/maxxer/Cargo.toml`, `cli/Cargo.lock` -- dépendances aux versions fixées : `minisign-verify` (celle de l'arch-epic, 0.3.0 si elle compile), `self-replace`, `tempfile`. En dev, `minisign` pour signer avec une clé de test générée dans le test. Le lock change en ligne. Vérifier les licences (MIT ou Apache).
 - [ ] `cli/crates/maxxer/build.rs` (nouveau) -- exporter `TARGET` dans la variable `MAXXER_CIBLE`.
-- [ ] `cli/crates/maxxer/maxxer.pub`, `cli/crates/maxxer/maxxer-secours.pub` -- clés du créateur, lues par `include_str!`. Jusqu'à ce qu'elles existent, l'implémenteur s'arrête et le signale.
+- [x] `cli/crates/maxxer/maxxer.pub`, `cli/crates/maxxer/maxxer-secours.pub` -- clés Ed25519 du créateur (créées le 2026-12-17 avec `minisign -G -E` ; minisign 2.0.1 fait du SLH-DSA par défaut, non pris en charge), lues par `include_str!`.
 - [ ] `cli/crates/maxxer/src/reseau.rs` -- deux fonctions :
   - **résoudre le tag :** `GET releases/latest`, avec `Location` lue sans la suivre ;
   - **télécharger un fichier de `releases/download/<tag>/` :** suivi manuel des redirections, `https_only` hors binaire de test, limites de taille.
@@ -111,22 +115,24 @@ context:
     - clé écrite dans `$RUNNER_TEMP` avec `umask 077`, puis effacée ;
     - `printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -t "maxxer $V $CIBLE"` ;
     - `SHA256SUMS`, puis `gh release create --draft` ;
-    - vérification des 9 fichiers, puis `gh release edit --draft=false` ; l'image de chaque runner est notée dans les notes de release.
+    - vérification des 11 fichiers, puis `gh release edit --draft=false` ; l'image de chaque runner est notée dans les notes de release.
   - **Hygiène :** actions épinglées par SHA, `persist-credentials: false`, et aucune expression `${{ }}` de secret ou de nom de tag dans un `run:` (passer par `env:`).
-- [ ] `README.md` -- installation par système depuis Releases :
+- [ ] `install.sh` (POSIX `sh`, `shellcheck` si disponible) et `install.ps1` (nouveaux, à la racine) -- détection de la cible, téléchargement depuis `releases/latest/download/`, contrôle de la somme puis de la signature si `minisign` est présent, installation dans le dossier de l'utilisateur, aucune élévation de droits. Un test lance `install.sh` contre le faux serveur (URL de base surchargée par variable d'environnement) et vérifie l'installation, puis un refus sur une somme fausse.
+- [ ] `README.md` -- installation en une commande en tête, puis installation manuelle par système depuis Releases :
   - vérification avec `minisign -Vm` et les clés affichées ;
   - SmartScreen, et `xattr -d com.apple.quarantine` sur macOS ;
   - `maxxer self-update`, et compilation depuis les sources (pas de `self-update` hors des quatre cibles) ;
   - pour le créateur : release, rotation de clé en cas de fuite, et comment rejouer le build Linux.
 
 **Acceptance Criteria:**
-- R9: WHEN un tag de version est poussé et approuvé, la CI shall publier une release de 9 fichiers, ou ne rien publier.
+- R9: WHEN un tag de version est poussé et approuvé, la CI shall publier une release de 11 fichiers, ou ne rien publier.
+- R9: WHEN un utilisateur lance la commande d'installation d'une ligne, le script shall installer maxxer sans demander de droits administrateur.
 - R9: WHEN `self-update` échoue ou refuse, le binaire en place shall rester identique octet pour octet.
 - R9: le binaire de production shall ignorer `MAXXER_UPDATE_URL` et `MAXXER_UPDATE_PUBKEY`.
 
 ## Étapes du créateur (hitl)
 
-1. **Avant l'implémentation :** `sudo dnf install minisign`, puis deux paires de clés, chacune avec son mot de passe :
+1. **Fait le 2026-12-17.** `sudo dnf install minisign`, puis deux paires de clés Ed25519 (option `-E`), chacune avec son mot de passe :
    - `minisign -G -p cli/crates/maxxer/maxxer.pub -s ~/.minisign/maxxer.key`
    - `minisign -G -p cli/crates/maxxer/maxxer-secours.pub -s ~/.minisign/maxxer-secours.key`
 
@@ -167,7 +173,7 @@ context:
 
   Mesuré par un relecteur sur Fedora : avec les deux remaps, deux clones donnent le même SHA-256.
 
-  Proposé au créateur : reformuler l'exigence de reproductibilité (voir le bloc d'intention).
+  Reformulation de l'exigence de reproductibilité approuvée par le créateur (voir le bloc d'intention).
 
 ## Design Notes
 
@@ -186,4 +192,4 @@ context:
 - `actionlint` s'il est disponible, sinon relecture ligne à ligne du workflow -- expected: sans erreur.
 
 **Manual checks:**
-- Créateur : release `v0.1.0` de 9 fichiers, puis `self-update` réel de 0.1.0 vers 0.1.1.
+- Créateur : release `v0.1.0` de 11 fichiers, installation en une commande sur Fedora, puis `self-update` réel de 0.1.0 vers 0.1.1.
