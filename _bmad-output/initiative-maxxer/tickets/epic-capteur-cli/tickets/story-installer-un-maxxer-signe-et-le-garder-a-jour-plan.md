@@ -3,7 +3,7 @@ title: 'Installer un maxxer signé et le garder à jour'
 type: feature
 ticket: '5'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: '1b2ebcd3ad877d9eecd4f22dbd11f7fde506aaac'
 route: full
 route_source: auto
@@ -174,6 +174,14 @@ context:
   - **`install.ps1` :** même essai avec `$LASTEXITCODE`, regex de l'adresse locale ancrée, sans `@`, apostrophes doublées dans le conseil `PATH`. Toujours pas exécuté ici.
   - **`cli.yml` :** `install.sh`, `install.ps1` et `release.yml` ajoutés aux chemins de `push` et `pull_request`.
   - **`release.yml` :** nettoyage du brouillon sur `failure() || cancelled()`. Avant `gh release create --draft`, un brouillon existant pour ce tag est effacé ; une release publiée ne l'est jamais.
+
+- 2026-12-17, essai réel par le créateur :
+  - dépôt public `Antttoine67/maxxer`, environnement `release` protégé, règle sur les tags `v*` ;
+  - release `v0.1.0` publiée après approbation, avec 11 fichiers ; minisign 0.11 d'Ubuntu a signé sans souci avec la clé Ed25519 créée par minisign 2.0.1 ;
+  - installation en une commande (`curl … | sh`) sur Fedora, et signature revérifiée à la main avec `minisign -Vm` ;
+  - `v0.1.1` publiée, puis `maxxer self-update` réel de 0.1.0 vers 0.1.1, et « déjà à jour » ensuite.
+
+  Incident : faute de machines Mac disponibles chez GitHub, deux jobs macOS ont été annulés ; ils ont été relancés.
 
 ## Plan Change Log
 
