@@ -1,0 +1,46 @@
+# Découpage de l'epic Classements et profils, proposé le 2026-12-17. Ordre = ordre de construction.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Kevin se connecte avec GitHub et relie sa machine"
+description = "Kevin se connecte au site avec GitHub, valide lui-même le code de maxxer login, voit et révoque ses machines, et peut supprimer son compte. Le créateur crée l'application OAuth sur GitHub."
+verify = "Avec un faux GitHub en test : un nouveau joueur se connecte, relie une machine sans secret administrateur, un jeton révoqué est refusé par l'envoi, et un compte supprimé ne laisse aucune ligne d'usage en base."
+covers = ["R1", "R2", "R3", "R9"]
+okrs = ["OKR-1", "OKR-2"]
+invariants = ["C1", "C2"]
+after = []
+hitl = true # le créateur crée l'application OAuth GitHub et essaie la connexion en vrai
+risk = "high"
+references = ["architecture — _bmad-output/initiative-maxxer/arch-spine-maxxer/arch-spine-maxxer.md (AD-6, AD-12)", "architecture — _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md (AD-21)"]
+refine = true
+plan_checkpoint = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Kevin se voit classé dans l'heure"
+description = "Le classement Ranked ne compte que l'usage après l'inscription, se recalcule chaque heure, et le profil montre rang, division, tokens pilotés et bruts. Le site publie l'histogramme anonyme des scores."
+verify = "En test : un joueur inscrit à J voit son usage de J-1 sur son profil mais pas au Ranked, il est classé avec une division après le recalcul horaire, et l'histogramme ne contient aucun pseudo."
+covers = ["R4", "R5", "R6", "R7"]
+okrs = ["OKR-1", "OKR-4"]
+invariants = ["C1", "C2"]
+after = [1, "2.4"]
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-maxxer/arch-spine-maxxer/arch-spine-maxxer.md (AD-5, AD-7)"]
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Kevin se compare à son pays et à ses amis"
+description = "Kevin choisit son pays sur son profil et voit le classement de ce pays, ainsi qu'un classement des joueurs qu'il suit sur GitHub."
+verify = "En test : un joueur sans pays n'apparaît dans aucun classement pays, et le classement amis ne montre que des comptes suivis sur GitHub et inscrits."
+covers = ["R8"]
+okrs = ["OKR-4"]
+after = [2]
+hitl = false
+risk = "low"
+notes = ["Après la bêta (décision du créateur, 2026-12-17)."]
+refine = true
