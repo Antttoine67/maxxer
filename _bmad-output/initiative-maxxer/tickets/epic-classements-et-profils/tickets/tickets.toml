@@ -32,6 +32,18 @@ references = ["architecture — _bmad-output/initiative-maxxer/arch-spine-maxxer
 refine = true
 
 [[entry]]
+id = 4
+type = "story"
+title = "Le site est en ligne pour la bêta"
+description = "Le site et sa base tournent en production en Union européenne, en https, à l’adresse définitive, avec la connexion GitHub de production. Un invité qui compile le CLI peut se connecter, envoyer et se voir classé. Le créateur et son ami hébergeur font la mise en place."
+verify = "Depuis une autre machine : connexion GitHub sur le vrai site, maxxer login puis sync vers l’adresse publique, joueur classé dans l’heure ; l’histogramme public répond."
+after = [2]
+hitl = true
+risk = "high"
+references = ["architecture — _bmad-output/initiative-maxxer/arch-spine-maxxer/arch-spine-maxxer.md (AD-8, AD-9)", "doc — web/README.md"]
+refine = true
+
+[[entry]]
 id = 3
 type = "story"
 title = "Kevin se compare à son pays et à ses amis"
