@@ -88,7 +88,7 @@ main > section + section { margin-top: 80px; }
 .identity .falcon { width: 140px; flex-shrink: 0; }
 .identity h1 { overflow-wrap: anywhere; }
 .identity p { color: var(--soft); font-size: 18px; }
-.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 32px; padding: 20px 0; border-block: 2px solid var(--ink); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; margin-top: 32px; padding: 20px 0; border-block: 2px solid var(--ink); }
 .figures dt { color: var(--soft); font-size: 14px; }
 .figures dd { font-size: clamp(22px, 6vw, 36px); font-weight: 900; white-space: nowrap; }
 .goal { margin-top: 16px; font-size: 18px; }

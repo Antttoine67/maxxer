@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb } from "../modules/db.ts";
 import { receiveReport } from "../modules/ingest.ts";
-import { activity, division, leaderboard } from "../modules/boards.ts";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import histogramSchema from "../../contracts/histogramme.v1.schema.json" with { type: "json" };
+import { activity, division, histogramResponse, leaderboard, profile } from "../modules/boards.ts";
 import { reviewSignals } from "../modules/admin.ts";
-import { openSignals, recompute, type Thresholds } from "../modules/score.ts";
+import { FORMULA, openSignals, recompute, type Thresholds } from "../modules/score.ts";
 import { callback, logout, startLogin, type Github } from "../modules/auth.ts";
 import { approve, deleteAccount, deviceCode, deviceToken, revoke, sha256 } from "../modules/players.ts";
 
@@ -184,7 +186,7 @@ test("classement : après l'inscription seulement, sans compter deux fois", asyn
   }
   await recompute(db, LIMITS);
   assert.deepEqual(await leaderboard(db), [
-    { pseudo: "kevin", tokens: 102, messages: 1, open: false, tools: [{ tool: "claude_code", tokens: 102 }] },
+    { pseudo: "kevin", tokens: 102, raw: 102, messages: 1, open: false, tools: [{ tool: "claude_code", tokens: 102 }] },
   ]);
   assert.equal(division(0, 1), "Diamant");
   assert.equal(division(99, 100), "Bronze");
@@ -561,6 +563,183 @@ test("POST d'un autre site : refus 403, rien modifié", async () => {
   assert.equal((await db.query("SELECT revoked FROM machines")).rows[0].revoked, false);
   assert.equal(await count("players"), 1);
   assert.equal(await count("sessions"), 2);
+});
+
+/** Jour UTC à `back` jours d'aujourd'hui (négatif : dans le futur). */
+const dayAgo = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+
+/** Une machine du joueur et sa chaîne d'envois ; chaque envoi porte un seul relevé. */
+async function machine(pseudo: string, os = "a") {
+  const token = await login(pseudo, os);
+  let seq = 0;
+  let previous: string | null = null;
+  return async (day: string, tokens: number, change: (releve: any) => void = () => {}) => {
+    seq += 1;
+    const body = JSON.parse(envoi(seq, previous, tokens, day));
+    body.releves[0].fingerprints.new = [sha256(`${pseudo}-${os}-${seq}`).slice(0, 32)];
+    change(body.releves[0]);
+    const text = JSON.stringify(body);
+    previous = sha256(text);
+    const response = await receiveReport(db, post(text, { Authorization: `Bearer ${token}` }));
+    assert.equal(response.status, 200);
+  };
+}
+
+const validHistogram = new Ajv2020({ strict: false }).compile<any>(histogramSchema);
+let clock = Date.now();
+/** L'histogramme, recalculé : l'horloge passée avance au-delà du cache de 5 minutes. */
+const histo = () => histogramResponse(db, (clock += 5 * 60_000));
+const bin = (body: any, min: number) => body.bins.find((b: any) => b.min === min).count;
+
+test("R4 : l'usage d'avant l'inscription va au profil, pas au classement", async () => {
+  await reset();
+  const send = await machine("kevin");
+  await send(dayAgo(1), 1000);
+  await send(today, 100);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await leaderboard(db), [
+    { pseudo: "kevin", tokens: 102, raw: 102, messages: 1, open: false, tools: [{ tool: "claude_code", tokens: 102 }] },
+  ]);
+  assert.deepEqual([...(await activity(db, 3))], [["kevin", [0, 0, 102]]]);
+  const found = await profile(db, "kevin");
+  assert.equal(found?.player?.tokens, 102);
+  assert.deepEqual(found?.standing, { kind: "ranked", rank: 1, of: 1, division: "Diamant", above: undefined });
+  assert.deepEqual(found?.history, { tokens: 1002, raw: 1002, days: 1 });
+});
+
+test("R4 : seulement de l'historique, pas encore classé", async () => {
+  await reset();
+  const send = await machine("zorglub-ancien");
+  await send(dayAgo(3), 500);
+  await recompute(db, LIMITS);
+  assert.deepEqual(await leaderboard(db), []);
+  const body = await (await histo()).json();
+  assert.equal(body.players, 0);
+  const found = await profile(db, "zorglub-ancien");
+  assert.equal(found?.player, null);
+  assert.deepEqual(found?.standing, { kind: "unranked" });
+  assert.deepEqual(found?.history, { tokens: 502, raw: 502, days: 1 });
+});
+
+test("R4 : un inscrit sans usage n'a pas de profil", async () => {
+  await reset();
+  await login("muet");
+  await recompute(db, LIMITS);
+  assert.equal(await profile(db, "muet"), null);
+  assert.equal(await profile(db, "inconnu"), null);
+});
+
+test("R4 : les jours d'avant l'inscription ne lèvent aucun signal", async () => {
+  await reset();
+  const allDay = (r: any) => {
+    r.hours = r.hours.map(() => ({ human_messages: 1, assistant_messages: 1, active_minutes: 60 }));
+  };
+  const send = await machine("veille");
+  // J-1 : volume impossible, rythme de machine, puis un cumul en baisse.
+  await send(dayAgo(1), 900_000_000, (r) => {
+    allDay(r);
+    r.human_gaps.lt_10s = 40;
+  });
+  await send(dayAgo(1), 5, allDay);
+  await send(dayAgo(2), 100, allDay);
+  await send(today, 100, allDay);
+  await send(dayAgo(-1), 100, allDay);
+  // Quatre jours de suite sans repos, dont deux après l'inscription.
+  await recompute(db, { ...LIMITS, restDays: 3 });
+  assert.deepEqual(await openSignals(db), [], "la série commence à J : deux jours ne suffisent pas");
+  await recompute(db, { ...LIMITS, restDays: 2 });
+  assert.deepEqual(await openSignals(db), [{ player: "veille", type: "no_rest", day: today, strong: false }]);
+});
+
+test("R5 : classé dans l'heure, rang et division au profil", async () => {
+  await reset();
+  const send = await machine("kevin");
+  await send(today, 100);
+  await recompute(db, LIMITS);
+  const found = await profile(db, "kevin");
+  assert.equal(found?.standing.kind, "ranked");
+  assert.deepEqual(found?.standing, { kind: "ranked", rank: 1, of: 1, division: "Diamant", above: undefined });
+});
+
+test("R6 : profil Ranked et Open, pseudo sans casse", async () => {
+  await reset();
+  for (const [pseudo, tokens] of [["alpha", 300], ["bravo", 200], ["charlie", 100]] as const) {
+    await (await machine(pseudo))(today, tokens);
+  }
+  const old = await machine("delta");
+  await old(dayAgo(1), 50);
+  await old(today, 900_000_000);
+  await recompute(db, LIMITS);
+
+  const bravo = await profile(db, "bravo");
+  assert.equal(bravo?.standing.kind, "ranked");
+  if (bravo?.standing.kind !== "ranked") return;
+  assert.deepEqual([bravo.standing.rank, bravo.standing.of, bravo.standing.division], [2, 3, "Or"]);
+  assert.equal(bravo.standing.above?.pseudo, "alpha");
+  assert.deepEqual([bravo.player?.tokens, bravo.player?.raw], [202, 202]);
+  assert.deepEqual(bravo.history, { tokens: 0, raw: 0, days: 0 });
+
+  const delta = await profile(db, "delta");
+  assert.deepEqual(delta?.standing, { kind: "open" });
+  assert.equal(delta?.player?.raw, 900_000_002, "bruts : l'usage classé seul");
+  assert.deepEqual(delta?.history, { tokens: 52, raw: 52, days: 1 });
+
+  assert.equal((await profile(db, "ALPHA"))?.pseudo, "alpha", "la page redirige vers le pseudo exact");
+  assert.equal(await profile(db, "echo"), null);
+});
+
+test("R7 : histogramme public, anonyme et conforme au contrat", async () => {
+  await reset();
+  for (const pseudo of ["zorglub-un", "zorglub-deux", "zorglub-trois"]) await (await machine(pseudo))(today, 100);
+  await (await machine("zorglub-open"))(today, 900_000_000);
+  await recompute(db, LIMITS);
+  const response = await histo();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "public, max-age=300");
+  const text = await response.text();
+  const body = JSON.parse(text);
+  assert.ok(validHistogram(body), JSON.stringify(validHistogram.errors));
+  assert.deepEqual(body.formula, FORMULA);
+  assert.equal(body.period_days, 30);
+  assert.equal(body.players, 3);
+  assert.equal(body.bins.length, 47);
+  assert.equal(bin(body, 100), 3);
+  assert.equal(body.generated_at.slice(0, 10), today);
+  assert.doesNotMatch(text, /zorglub|"id"|github_id|\d{4}-\d{2}-\d{2}(?!T)/);
+
+  // INV-8 : un compte supprimé sort au plus tard à l'expiration du cache.
+  await db.query("DELETE FROM players WHERE pseudo = 'zorglub-un'");
+  const stale = await histogramResponse(db, clock + 60_000);
+  assert.equal((await stale.json()).players, 3, "gardé en cache");
+  assert.equal(stale.headers.get("cache-control"), "public, max-age=240", "le navigateur ne garde pas au-delà");
+  assert.equal((await (await histo()).json()).players, 2);
+});
+
+test("R7 : fenêtre de J-29 à J, borne incluse", async () => {
+  await reset();
+  const keep = await machine("zorglub-29");
+  const drop = await machine("zorglub-30");
+  await db.query("UPDATE players SET created_at = now() - interval '40 days'");
+  await keep(dayAgo(29), 198);
+  await drop(dayAgo(30), 498);
+  await drop(dayAgo(-1), 1, (r) => (r.tool = "codex"));
+  await recompute(db, LIMITS);
+  const body = await (await histo()).json();
+  assert.equal(body.players, 1, "J-30 et J+1 hors fenêtre");
+  assert.equal(bin(body, 200), 1, "total pile sur la borne 200");
+  assert.equal(bin(body, 100), 0);
+  assert.equal(bin(body, 500), 0);
+});
+
+test("R7 : base vide", async () => {
+  await reset();
+  const body = await (await histo()).json();
+  assert.ok(validHistogram(body));
+  assert.equal(body.players, 0);
+  assert.equal(body.bins.length, 47);
+  assert.ok(body.bins.every((b: any) => b.count === 0));
+  assert.deepEqual(body.bins.slice(0, 5).map((b: any) => b.min), [0, 1, 2, 5, 10]);
+  assert.equal(body.bins.at(-1).min, 10 ** 15);
 });
 
 // Avant-dernier : il épuise le quota d'essais de code du joueur.

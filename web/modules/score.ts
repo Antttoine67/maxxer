@@ -32,36 +32,37 @@ const JOINED = `
   )`;
 
 // Une machine reconnectée ou réinstallée renvoie les mêmes jours : maximum, pas
-// somme. Les jours futurs sont ignorés.
+// somme. Les jours futurs sont ignorés. Les jours d'avant l'inscription sont gardés
+// pour le profil, marqués `after_signup = false` : ni classés ni signalés (INV-5).
 const DAYS = `${JOINED},
   per_model AS (
     -- L'usage Cursor vient du compte, pas de la machine : jamais sommé.
     SELECT j.player, CASE WHEN d.tool = 'cursor' THEN '' ELSE m.os_fingerprint END AS os_fingerprint,
-           d.day, d.tool, d.model,
+           d.day, d.tool, d.model, d.day >= j.since AS after_signup,
            max(d.input_tokens + d.output_tokens + d.cache_write_tokens) AS tokens
     FROM machine_day_models d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.player_id AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
+    JOIN joined j ON j.player = m.player_id AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
-    GROUP BY 1, 2, 3, 4, 5
+    GROUP BY 1, 2, 3, 4, 5, 6
   ),
   per_installation AS (
-    SELECT j.player, m.os_fingerprint, d.day, d.tool,
+    SELECT j.player, m.os_fingerprint, d.day, d.tool, d.day >= j.since AS after_signup,
            max(d.human_messages) AS messages, max(d.active_hours) AS active_hours,
            max(d.quick_gaps) AS quick_gaps, max(d.total_gaps) AS total_gaps
     FROM machine_days d JOIN machines m ON m.id = d.machine_id
-    JOIN joined j ON j.player = m.player_id AND d.day >= j.since AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
+    JOIN joined j ON j.player = m.player_id AND d.day <= (now() AT TIME ZONE 'UTC')::date + 1
     WHERE NOT m.revoked
-    GROUP BY 1, 2, 3, 4
+    GROUP BY 1, 2, 3, 4, 5
   ),
   tokens AS (
     -- Borne : un envoi absurde ne doit pas faire déborder le recalcul de tous.
-    SELECT player, day, tool, least(sum(tokens), 1000000000000000) AS tokens FROM per_model GROUP BY 1, 2, 3
+    SELECT player, day, tool, after_signup, least(sum(tokens), 1000000000000000) AS tokens FROM per_model GROUP BY 1, 2, 3, 4
   ),
   days AS (
-    SELECT i.player, i.day, i.tool, coalesce(max(t.tokens), 0) AS tokens, sum(i.messages) AS messages,
+    SELECT i.player, i.day, i.tool, i.after_signup, coalesce(max(t.tokens), 0) AS tokens, sum(i.messages) AS messages,
            max(i.active_hours) AS active_hours, sum(i.quick_gaps) AS quick_gaps, sum(i.total_gaps) AS total_gaps
-    FROM per_installation i LEFT JOIN tokens t USING (player, day, tool)
-    GROUP BY 1, 2, 3
+    FROM per_installation i LEFT JOIN tokens t USING (player, day, tool, after_signup)
+    GROUP BY 1, 2, 3, 4
   )`;
 
 export async function recompute(db: Db, limits = thresholds()): Promise<void> {
@@ -71,10 +72,10 @@ export async function recompute(db: Db, limits = thresholds()): Promise<void> {
     await tx.query("DELETE FROM scores");
     await tx.query(
       `WITH ${DAYS}
-       INSERT INTO scores (player_id, day, tool, raw_tokens, human_messages, piloted_tokens, formula_version)
+       INSERT INTO scores (player_id, day, tool, raw_tokens, human_messages, piloted_tokens, formula_version, after_signup)
        SELECT player, day, tool, tokens, messages,
               least(tokens, messages * $1::bigint) + div(greatest(tokens - messages * $1::bigint, 0), $2::bigint),
-              $3::integer
+              $3::integer, after_signup
        FROM days`,
       [FORMULA.quota, FORMULA.divisor, FORMULA.version],
     );
@@ -82,11 +83,13 @@ export async function recompute(db: Db, limits = thresholds()): Promise<void> {
   });
 }
 
+// Seuls les jours d'après l'inscription lèvent un signal, sauf `shared_fingerprints` :
+// une empreinte ne porte pas de jour, et une copie reste une preuve de partage.
 async function raise(tx: Query, t: Thresholds): Promise<void> {
   const insert = "INSERT INTO signals (player_id, type, day, strong)";
   const once = "ON CONFLICT DO NOTHING";
   await tx.query(
-    `${insert} SELECT DISTINCT player_id, 'impossible_volume', day, true FROM scores WHERE raw_tokens > $1 ${once}`,
+    `${insert} SELECT DISTINCT player_id, 'impossible_volume', day, true FROM scores WHERE after_signup AND raw_tokens > $1 ${once}`,
     [t.maxDailyTokens],
   );
   // Le premier joueur à envoyer une empreinte en est réputé l'auteur. Après une
@@ -113,7 +116,7 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
   // `restDays` jours consécutifs, chacun actif au moins `restHours` heures.
   await tx.query(
     `WITH ${DAYS},
-     long AS (SELECT DISTINCT player, day FROM days WHERE active_hours >= $1),
+     long AS (SELECT DISTINCT player, day FROM days WHERE after_signup AND active_hours >= $1),
      runs AS (
        SELECT player, day, day - (row_number() OVER (PARTITION BY player ORDER BY day))::integer AS run FROM long
      )
@@ -125,7 +128,7 @@ async function raise(tx: Query, t: Thresholds): Promise<void> {
     `WITH ${DAYS}
      ${insert}
      SELECT DISTINCT player, 'machine_rhythm', day, false FROM days
-     WHERE total_gaps >= $1 AND quick_gaps >= $2::numeric * total_gaps ${once}`,
+     WHERE after_signup AND total_gaps >= $1 AND quick_gaps >= $2::numeric * total_gaps ${once}`,
     [t.quickMinimum, t.quickShare],
   );
 }

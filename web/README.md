@@ -57,3 +57,17 @@ npm start
 
 Côté joueur : `MAXXER_API_URL=https://… maxxer login`, connexion GitHub et validation du code sur le site, puis
 `maxxer sync`.
+
+## Profils et histogramme public
+
+Seul l'usage daté du jour d'inscription (UTC) ou après est classé et lève des signaux, sauf `shared_fingerprints` :
+une empreinte ne porte pas de jour. L'usage d'avant est gardé
+dans `scores` avec `after_signup = false` : la page `/joueur/<pseudo>` le montre en agrégats, « déclaré, non
+vérifié, non classé ». Un pseudo est cherché sans casse et redirige vers sa casse exacte ; un joueur sans aucun
+usage reçu est en 404.
+
+`GET /api/v1/histogram`, sans compte, sert la distribution anonyme des tokens pilotés des joueurs Ranked sur les
+30 derniers jours UTC. Son contrat, avec le calcul local et la règle du rang estimé de `maxxer rank`, est
+`contracts/histogramme.v1.schema.json`. La réponse est recalculée au plus toutes les 5 minutes (cache en mémoire)
+et son `Cache-Control: public, max-age` ne dépasse pas le temps qui reste à ce cache : un compte supprimé en sort en
+5 minutes au plus.

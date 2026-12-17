@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:maxxer:contracts:histogramme:v1",
+  "title": "maxxer — Histogramme public des scores v1",
+  "description": "Corps de GET /api/v1/histogram, servi sans compte (AD-7). Distribution anonyme des tokens pilotés des joueurs Ranked : ni pseudo, ni identifiant, ni date propre à un joueur. `maxxer rank` le télécharge et calcule le rang estimé sur la machine, sans rien envoyer (AD-23). Fenêtre : les jours UTC de J-29 à J inclus, où J est la date de `generated_at` ; seul l'usage daté du jour d'inscription UTC ou après compte (INV-5). Joueurs comptés : les joueurs Ranked (pas Open) qui ont au moins une ligne classée dans la fenêtre ; un total nul va dans la case 0. Calcul local : pour chaque (jour, outil) du relevé v1, tokens = somme sur les modèles de input_tokens + output_tokens + cache_write_tokens, sans cache_read_tokens ni reasoning_tokens, plafonné par le serveur à 10^15 par (jour, outil) ; messages = human_messages ; piloté = min(tokens, messages × quota) + ⌊max(tokens − messages × quota, 0) / divisor⌋, avec quota et divisor lus dans `formula`. On somme ensuite le piloté sur les jours de la fenêtre et tous les outils. Rang estimé : 1 + la somme des `count` des cases au-dessus de celle du visiteur ; la case d'un total est celle de la plus grande borne `min` inférieure ou égale à ce total (borne incluse). Recalculé au plus toutes les 5 minutes : un compte supprimé en sort en 5 minutes au plus (INV-8).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "period_days", "formula", "players", "bins"],
+  "properties": {
+    "schema_version": {
+      "description": "Version du contrat. Changement incompatible = v2.",
+      "const": 1
+    },
+    "generated_at": {
+      "description": "Heure du calcul, UTC, à la seconde (AAAA-MM-JJTHH:MM:SSZ). Sa date est J, le dernier jour de la fenêtre.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+    },
+    "period_days": {
+      "description": "Nombre de jours UTC de la fenêtre, J compris.",
+      "const": 30
+    },
+    "formula": {
+      "description": "Paramètres publics des tokens pilotés (AD-5). Une autre `version` donne d'autres scores : le CLI qui ne la connaît pas ne doit pas estimer de rang.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "quota", "divisor"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "quota": { "type": "integer", "minimum": 1, "description": "Tokens comptés en entier par message humain." },
+        "divisor": { "type": "integer", "minimum": 1, "description": "Au-delà du quota, un token compte pour 1/divisor (arrondi vers le bas)." }
+      }
+    },
+    "players": {
+      "description": "Nombre de joueurs comptés : la somme des `count`.",
+      "$ref": "#/$defs/count"
+    },
+    "bins": {
+      "description": "47 cases dans l'ordre croissant de `min` : 0, puis 1, 2, 5 × 10^k pour k de 0 à 14, puis 10^15. Une case va de son `min` (inclus) au `min` suivant (exclu) ; la dernière prend tout total à partir de 10^15.",
+      "type": "array",
+      "minItems": 47,
+      "maxItems": 47,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["min", "count"],
+        "properties": {
+          "min": { "$ref": "#/$defs/count", "description": "Borne basse de la case, en tokens pilotés." },
+          "count": { "$ref": "#/$defs/count", "description": "Nombre de joueurs dont le total tombe dans la case." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  }
+}

@@ -28,6 +28,10 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
         Connecté avec GitHub en tant que <strong>{player.pseudo}</strong>, inscrit le {date.format(player.created_at)}.
       </p>
       {message && <p role="status" className="notice">{message}</p>}
+      <p>
+        <a href={`/joueur/${encodeURIComponent(player.pseudo)}`}>Mon profil public</a>
+      </p>
+      <p className="hint">Visible environ une minute après le premier relevé d’une machine active.</p>
 
       <h2>Mes machines</h2>
       {machines.length === 0 ? (

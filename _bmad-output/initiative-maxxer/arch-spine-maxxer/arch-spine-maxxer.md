@@ -214,7 +214,7 @@ erDiagram
 | Contract | Status | Owning epic | Canonical path |
 |---|---|---|---|
 | Relevé v1 | à écrire | E01 (producteur), E02 (consommateur) | `contracts/releve.v1.schema.json` |
-| Histogramme public des scores | à écrire | E03 | défini dans l'`arch-epic` de E03 |
+| Histogramme public des scores | écrit | E03 | `contracts/histogramme.v1.schema.json` |
 | Flux d'appareil et jeton machine | à écrire | E03 | défini dans l'`arch-epic` de E03 |
 
 ## Capability map

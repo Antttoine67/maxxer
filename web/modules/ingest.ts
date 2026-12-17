@@ -145,9 +145,11 @@ async function flagFall(tx: Query, key: unknown[], releve: any): Promise<void> {
       return !now || lower(COUNTERS, old, now);
     });
   if (!fell) return;
+  // Un jour d'avant l'inscription n'est pas classé : il ne lève rien (INV-5).
   await tx.query(
     `INSERT INTO signals (player_id, type, day, strong)
-     SELECT player_id, 'falling_totals', $2, false FROM machines WHERE id = $1
+     SELECT m.player_id, 'falling_totals', $2, false FROM machines m JOIN players p ON p.id = m.player_id
+     WHERE m.id = $1 AND $2::date >= (p.created_at AT TIME ZONE 'UTC')::date
      ON CONFLICT DO NOTHING`,
     [key[0], releve.day],
   );
