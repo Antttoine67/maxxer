@@ -3,7 +3,7 @@ title: "La synchro tourne toute seule"
 type: feature
 ticket: '4'
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: 'd2025b5'
 risk: medium
 ---
