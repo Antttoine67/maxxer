@@ -24,3 +24,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 zstd = "0.14.5"
 rusqlite = { version = "0.38", features = ["bundled"] }
 jsonschema = { version = "0.64.1", default-features = false }
+# Mise à jour signée (story 1.5, vérifiées sur crates.io le 2026-12-17).
+minisign-verify = "0.3.0"
+self-replace = "1.5.1"
+tempfile = "3.27.0"
+minisign = { version = "0.11.0", default-features = false }

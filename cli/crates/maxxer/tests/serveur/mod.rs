@@ -17,6 +17,41 @@ pub struct Requete {
 /// `None` : la connexion est coupée sans réponse.
 pub type Reponse = Option<(u16, String)>;
 
+/// Réponse libre : en-têtes, corps binaire et longueur annoncée.
+#[derive(Debug, Clone, Default)]
+pub struct Brute {
+    pub statut: u16,
+    pub entetes: Vec<(String, String)>,
+    pub corps: Vec<u8>,
+    /// `Content-Length` annoncé s'il diffère du corps (réponse tronquée).
+    pub longueur: Option<usize>,
+}
+
+impl Brute {
+    pub fn ok(corps: impl Into<Vec<u8>>) -> Brute {
+        Brute {
+            statut: 200,
+            corps: corps.into(),
+            ..Brute::default()
+        }
+    }
+
+    pub fn redirection(vers: &str) -> Brute {
+        Brute {
+            statut: 302,
+            entetes: vec![("Location".to_owned(), vers.to_owned())],
+            ..Brute::default()
+        }
+    }
+
+    pub fn statut(statut: u16) -> Brute {
+        Brute {
+            statut,
+            ..Brute::default()
+        }
+    }
+}
+
 pub struct Serveur {
     pub url: String,
     recues: Arc<Mutex<Vec<Requete>>>,
@@ -24,6 +59,17 @@ pub struct Serveur {
 
 impl Serveur {
     pub fn nouveau(mut repondre: impl FnMut(&Requete) -> Reponse + Send + 'static) -> Serveur {
+        Serveur::brut(move |r| {
+            repondre(r).map(|(statut, texte)| Brute {
+                statut,
+                entetes: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+                corps: texte.into_bytes(),
+                longueur: None,
+            })
+        })
+    }
+
+    pub fn brut(mut repondre: impl FnMut(&Requete) -> Option<Brute> + Send + 'static) -> Serveur {
         let ecoute = TcpListener::bind("127.0.0.1:0").expect("port local");
         let url = format!("http://{}", ecoute.local_addr().expect("adresse"));
         let recues = Arc::new(Mutex::new(Vec::new()));
@@ -65,12 +111,19 @@ impl Serveur {
                 };
                 let reponse = repondre(&requete);
                 journal.lock().expect("journal").push(requete);
-                if let Some((statut, texte)) = reponse {
-                    let _ = write!(
-                        lecteur.get_mut(),
-                        "HTTP/1.1 {statut} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{texte}",
-                        texte.len()
-                    );
+                if let Some(r) = reponse {
+                    let mut tete = format!("HTTP/1.1 {} X\r\n", r.statut);
+                    for (nom, valeur) in &r.entetes {
+                        tete.push_str(&format!("{nom}: {valeur}\r\n"));
+                    }
+                    tete.push_str(&format!(
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        r.longueur.unwrap_or(r.corps.len())
+                    ));
+                    let flux = lecteur.get_mut();
+                    let _ = flux
+                        .write_all(tete.as_bytes())
+                        .and_then(|()| flux.write_all(&r.corps));
                 }
             }
         });

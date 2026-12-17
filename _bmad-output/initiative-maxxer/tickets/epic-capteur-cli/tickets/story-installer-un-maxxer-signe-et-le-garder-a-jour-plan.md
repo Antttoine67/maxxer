@@ -3,14 +3,14 @@ title: 'Installer un maxxer signé et le garder à jour'
 type: feature
 ticket: '5'
 created: '2026-12-17'
-status: in-progress
+status: built
 baseline_revision: '1b2ebcd3ad877d9eecd4f22dbd11f7fde506aaac'
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/initiative-maxxer/tickets/epic-capteur-cli/arch-epic-capteur-cli/arch-epic-capteur-cli.md
@@ -85,13 +85,13 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `cli/Cargo.toml`, `cli/crates/maxxer/Cargo.toml`, `cli/Cargo.lock` -- dépendances aux versions fixées : `minisign-verify` (celle de l'arch-epic, 0.3.0 si elle compile), `self-replace`, `tempfile`. En dev, `minisign` pour signer avec une clé de test générée dans le test. Le lock change en ligne. Vérifier les licences (MIT ou Apache).
-- [ ] `cli/crates/maxxer/build.rs` (nouveau) -- exporter `TARGET` dans la variable `MAXXER_CIBLE`.
+- [x] `cli/Cargo.toml`, `cli/crates/maxxer/Cargo.toml`, `cli/Cargo.lock` -- dépendances aux versions fixées : `minisign-verify` (celle de l'arch-epic, 0.3.0 si elle compile), `self-replace`, `tempfile`. En dev, `minisign` pour signer avec une clé de test générée dans le test. Le lock change en ligne. Vérifier les licences (MIT ou Apache).
+- [x] `cli/crates/maxxer/build.rs` (nouveau) -- exporter `TARGET` dans la variable `MAXXER_CIBLE`.
 - [x] `cli/crates/maxxer/maxxer.pub`, `cli/crates/maxxer/maxxer-secours.pub` -- clés Ed25519 du créateur (créées le 2026-12-17 avec `minisign -G -E` ; minisign 2.0.1 fait du SLH-DSA par défaut, non pris en charge), lues par `include_str!`.
-- [ ] `cli/crates/maxxer/src/reseau.rs` -- deux fonctions :
+- [x] `cli/crates/maxxer/src/reseau.rs` -- deux fonctions :
   - **résoudre le tag :** `GET releases/latest`, avec `Location` lue sans la suivre ;
   - **télécharger un fichier de `releases/download/<tag>/` :** suivi manuel des redirections, `https_only` hors binaire de test, limites de taille.
-- [ ] `cli/crates/maxxer/src/maj.rs` (nouveau), `main.rs` -- commande `self-update` (doc-comment en français), dans cet ordre :
+- [x] `cli/crates/maxxer/src/maj.rs` (nouveau), `main.rs` -- commande `self-update` (doc-comment en français), dans cet ordre :
   1. refuser une cible non publiée avant tout accès réseau ;
   2. résoudre le tag, s'arrêter si le binaire est déjà à jour ;
   3. télécharger la signature, puis le binaire, en mémoire ;
@@ -101,8 +101,8 @@ context:
   7. appeler `self_replace`, et supprimer le fichier temporaire en cas d'échec.
 
   En binaire de test seulement, `MAXXER_UPDATE_URL` (`http` local accepté) et `MAXXER_UPDATE_PUBKEY` surchargent l'URL et la clé.
-- [ ] `cli/crates/maxxer/tests/serveur/mod.rs`, `tests/maj.rs` -- une ligne de matrice client par test. La copie de `CARGO_BIN_EXE_maxxer` est placée dans un dossier temporaire. Le remplacement se vérifie par comparaison d'octets sur tous les systèmes ; l'exécution d'un script `maxxer 9.9.9` seulement sous `#[cfg(unix)]`. Ajouter un test qui prouve que le binaire release ignore les deux surcharges.
-- [ ] `.github/workflows/release.yml` (nouveau) -- sur `push` de tags `v*` uniquement.
+- [x] `cli/crates/maxxer/tests/serveur/mod.rs`, `tests/maj.rs` -- une ligne de matrice client par test. La copie de `CARGO_BIN_EXE_maxxer` est placée dans un dossier temporaire. Le remplacement se vérifie par comparaison d'octets sur tous les systèmes ; l'exécution d'un script `maxxer 9.9.9` seulement sous `#[cfg(unix)]`. Ajouter un test qui prouve que le binaire release ignore les deux surcharges.
+- [x] `.github/workflows/release.yml` (nouveau) -- sur `push` de tags `v*` uniquement.
   - **Contrôle :** le tag doit égaler la version de `Cargo.toml`.
   - **Construction**, permissions `contents: read`, sans secret :
     - Linux dans `rust:1.100.1-bookworm` épinglé par digest (glibc 2.36 minimum) ;
@@ -117,8 +117,8 @@ context:
     - `SHA256SUMS`, puis `gh release create --draft` ;
     - vérification des 11 fichiers, puis `gh release edit --draft=false` ; l'image de chaque runner est notée dans les notes de release.
   - **Hygiène :** actions épinglées par SHA, `persist-credentials: false`, et aucune expression `${{ }}` de secret ou de nom de tag dans un `run:` (passer par `env:`).
-- [ ] `install.sh` (POSIX `sh`, `shellcheck` si disponible) et `install.ps1` (nouveaux, à la racine) -- détection de la cible, téléchargement depuis `releases/latest/download/`, contrôle de la somme puis de la signature si `minisign` est présent, installation dans le dossier de l'utilisateur, aucune élévation de droits. Un test lance `install.sh` contre le faux serveur (URL de base surchargée par variable d'environnement) et vérifie l'installation, puis un refus sur une somme fausse.
-- [ ] `README.md` -- installation en une commande en tête, puis installation manuelle par système depuis Releases :
+- [x] `install.sh` (POSIX `sh`, `shellcheck` si disponible) et `install.ps1` (nouveaux, à la racine) -- détection de la cible, téléchargement depuis `releases/latest/download/`, contrôle de la somme puis de la signature si `minisign` est présent, installation dans le dossier de l'utilisateur, aucune élévation de droits. Un test lance `install.sh` contre le faux serveur (URL de base surchargée par variable d'environnement) et vérifie l'installation, puis un refus sur une somme fausse.
+- [x] `README.md` -- installation en une commande en tête, puis installation manuelle par système depuis Releases :
   - vérification avec `minisign -Vm` et les clés affichées ;
   - SmartScreen, et `xattr -d com.apple.quarantine` sur macOS ;
   - `maxxer self-update`, et compilation depuis les sources (pas de `self-update` hors des quatre cibles) ;
@@ -145,6 +145,35 @@ context:
 3. **Pousser `v0.1.0`**, approuver le job, installer le binaire publié, puis passer la version à 0.1.1, pousser `v0.1.1` et lancer un vrai `maxxer self-update`.
 
 ## Implementation Notes
+
+- 2026-12-17, implémentation (agent, worktree `story-1.5`, non commitée).
+  - **Dépendances :** `minisign-verify` 0.3.0 (lock forcé à 0.3.0, 0.3.2 existe), `self-replace` 1.5.1, `tempfile` 3.27.0 (déjà dans le lock), `minisign` 0.11.0 en dev, sans fonctionnalités par défaut. Le lock ne fait qu'ajouter des paquets. Licences : MIT (minisign, minisign-verify), Apache-2.0 (self-replace), MIT ou Apache (tempfile) ; dépendances de `minisign` (scrypt, rpassword…) en dev seulement.
+  - **`reseau.rs` :** `Depot::dernier_tag` lit le tag dans `Location` de `releases/latest`, sans la suivre ; `Depot::telecharger` suit au plus 3 sauts, chacun vers `https://github.com` ou `*.githubusercontent.com` (port 443 seul, sans `@`), refuse un `Content-Length` au-delà de la limite, puis plafonne la lecture (`with_config().limit`). En binaire de test, `http` est permis vers la machine elle-même et vers la même origine seulement.
+  - **`maj.rs` :** étapes 1 à 7 dans l'ordre du plan. `Source::choisir(cfg!(debug_assertions), …)` : les surcharges `MAXXER_UPDATE_URL` et `MAXXER_UPDATE_PUBKEY` ne comptent que dans un binaire de test (testé en unitaire, et à la main : un binaire `--release` avec les deux variables est allé sur github.com et n'a fait aucune connexion locale). Commentaire signé exigé à l'identique : `maxxer <version du tag> <cible>`. Fichier temporaire `.maxxer-maj-*` créé de façon exclusive, droits 0o755, fermé puis passé à `self_replace`, effacé dans tous les cas.
+  - **Faux serveur :** `Serveur::brut` et `Brute` (en-têtes, corps binaire, `Content-Length` menteur) ; `Serveur::nouveau` reste inchangé pour ses usages.
+  - **Tests :** `tests/maj.rs` (11 tests, une ligne de matrice chacun, plus le contrôle que les clés des scripts sont celles de `maxxer.pub` et `maxxer-secours.pub`), `tests/installation.rs` (Unix : installation, somme fausse, signature fausse si `minisign` est présent). La ligne « cible non publiée » est testée en unitaire (`mettre_a_jour_depuis` avec une cible musl) ; sur une machine de test hors des quatre cibles, les tests d'intégration vérifient ce refus sans requête.
+  - **Scripts :** `install.sh` (POSIX, tout dans une fonction appelée à la fin, contre un `curl | sh` coupé ; `--proto =https` ; refus de musl) et `install.ps1` (bloc `& { }` qui lève une erreur sans fermer la session). `install.ps1` est en ASCII, sans accents : PowerShell 5.1 décode mal l'UTF-8 sans BOM servi par GitHub. Variables de test `MAXXER_INSTALL_URL`, `MAXXER_INSTALL_PUBKEY`, et `MAXXER_INSTALL_DIR` pour choisir le dossier.
+  - **Workflow :** actions épinglées (checkout v7.0.1 `3d3c42e5`, upload-artifact v7.0.2 `cf430e03`, download-artifact v8.0.2 `9000827c`), conteneur `rust:1.100.1-bookworm@sha256:e8e9a265…` (digest de la liste de manifestes lu avec `skopeo` le 2026-12-17). Le job de publication revérifie la somme de chaque binaire reçu, que chaque signature est Ed25519 prehashed (`ED`) avec le bon commentaire, et les 11 fichiers du brouillon re-téléchargés avant de le publier. Un brouillon est effacé si une étape échoue.
+  - **Vérifié :** `cargo fmt --check`, `clippy -D warnings` et `cargo test --workspace --locked` verts sous Linux. Deux copies du dépôt (chemins de longueurs différentes) construites en `--release --target x86_64-unknown-linux-gnu` avec les deux remaps : même SHA-256 (`71b46c95…`). Signature faite par le binaire `minisign` 2.0.1 avec une clé `-E` chiffrée (mot de passe par l'entrée standard, comme dans la CI), acceptée par `self-update` de bout en bout contre un faux GitHub local ; les étapes « Signer » et « Vérifier les signatures » du workflow rejouées en local.
+  - **Non vérifié ici :**
+    - `actionlint` et `shellcheck` ne sont pas installés, et leur lancement en conteneur a été refusé : workflow et `install.sh` relus ligne à ligne seulement ;
+    - `install.ps1` n'a pas été exécuté (pas de PowerShell) ;
+    - les tests sous Windows et macOS tournent seulement dans `cli.yml` ;
+    - le runner Ubuntu installe `minisign` 0.11 par `apt` : la lecture d'une clé créée par minisign 2.0.1 avec `-E` n'a pas été essayée avec cette version (même format de fichier, `Ed` + `B2`, vérifié) ;
+    - `container: ${{ matrix.conteneur }}` vide pour Windows et macOS : à confirmer au premier tag.
+  - **Risque connu :** sous Windows, `self_replace` déplace l'ancien binaire avant de copier le nouveau. Si cette copie échoue (disque plein juste à ce moment), `maxxer.exe` manque jusqu'à une réinstallation. L'ancien binaire reste à côté (`.maxxer.__relocated__.exe`) jusqu'à la fin du processus.
+- 2026-12-17, corrections après relecture (agent) :
+  - **Essai avant remplacement (`maj.rs`) :** le binaire vérifié, écrit dans le fichier temporaire, est lancé avec `--version` (10 s au plus). Il doit répondre exactement `maxxer <version du tag>`, sinon la mise à jour est refusée (« ne démarre pas sur ce système… compile depuis les sources »), le temporaire est effacé et l'ancien binaire reste intact. Test Unix `r9_nouveau_binaire_qui_ne_demarre_pas` : sortie non nulle, mauvaise version, commande introuvable. Sous Windows, le script de test ne peut pas démarrer : `r9_mise_a_jour_valide` y vérifie donc le refus, et le remplacement réussi n'est testé que sous Unix.
+  - **Erreur de `self_replace` :** si le binaire n'existe plus à son chemin (Windows, copie ratée après le déplacement), le message le dit et donne la commande de réinstallation, au lieu d'affirmer que rien n'a changé.
+  - **`install.sh` :**
+    - binaire essayé avec `--version` dans le dossier temporaire avant l'installation ;
+    - repli `wget` retiré, `curl` exigé avec un message clair ;
+    - adresse locale de test limitée à `http://127.0.0.1:<port>` ou `http://localhost:<port>`, puis rien ou `/`, sans `@` ;
+    - copie finale dans un fichier créé par `mktemp` dans le dossier d'installation.
+    - Tests ajoutés : `r9_installation_binaire_qui_ne_demarre_pas` (un maxxer déjà installé reste intact) et `r9_installation_adresse_locale_stricte`.
+  - **`install.ps1` :** même essai avec `$LASTEXITCODE`, regex de l'adresse locale ancrée, sans `@`, apostrophes doublées dans le conseil `PATH`. Toujours pas exécuté ici.
+  - **`cli.yml` :** `install.sh`, `install.ps1` et `release.yml` ajoutés aux chemins de `push` et `pull_request`.
+  - **`release.yml` :** nettoyage du brouillon sur `failure() || cancelled()`. Avant `gh release create --draft`, un brouillon existant pour ce tag est effacé ; une release publiée ne l'est jamais.
 
 ## Plan Change Log
 
@@ -174,6 +203,23 @@ context:
   Mesuré par un relecteur sur Fedora : avec les deux remaps, deux clones donnent le même SHA-256.
 
   Reformulation de l'exigence de reproductibilité approuvée par le créateur (voir le bloc d'intention).
+
+- 2026-12-17, relecture du code (lentille quick, angle sécurité). Bilan : 13 constats, 9 retenus en patch, 2 rejetés, 2 laissés au premier tag.
+  - **Patch :**
+    - `self-update` et les scripts installaient un binaire qui ne démarre pas (glibc < 2.36) : le binaire est désormais essayé avant de remplacer ;
+    - message faux sous Windows quand le remplacement échoue à moitié ;
+    - filtre `paths` de `cli.yml` sans les scripts ni `release.yml` ;
+    - repli `wget` qui suivait une redirection https→http (retiré) ;
+    - surcharge d'URL des scripts contournable par `localhost:1@hôte` ;
+    - fichier temporaire prévisible dans `install.sh` ;
+    - `$LASTEXITCODE` ignoré par `install.ps1` ;
+    - apostrophe dans le chemin du PATH ;
+    - brouillon de release laissé par une annulation, qu'un nouveau lancement pouvait publier.
+  - **Rejetés :**
+    - `self_replace` relit le fichier vérifié et résout le chemin à sa façon : l'écart ne profite qu'à un processus du même compte, qui contrôle déjà tout ;
+    - pas de test automatique sur un binaire `--release` : vérifié à la main par l'implémenteur, coût d'un build release dans les tests jugé disproportionné.
+  - **À vérifier au premier tag** (sans danger, car rien n'est publié en cas d'échec) : minisign 0.11 d'Ubuntu avec une clé 2.0.1 `-E`, et `container: ""` sur Windows et macOS.
+  - Vérifié ensuite : `fmt`, `clippy -D warnings` et 125 tests verts.
 
 ## Design Notes
 

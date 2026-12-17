@@ -11,6 +11,7 @@ mod faux_serveur;
 mod file;
 mod jeton;
 mod login;
+mod maj;
 mod planification;
 mod reseau;
 
@@ -79,6 +80,8 @@ enum Commande {
         #[arg(long)]
         quiet: bool,
     },
+    /// Installe la dernière version de maxxer, après avoir vérifié sa signature.
+    SelfUpdate,
 }
 
 fn jour(s: &str) -> Result<Jour, String> {
@@ -118,6 +121,7 @@ fn main() -> ExitCode {
         Commande::Login => connexion(),
         Commande::Sync { dry_run: true, .. } => inspect(None, None),
         Commande::Sync { quiet, .. } => sync(quiet),
+        Commande::SelfUpdate => maj::mettre_a_jour(),
     };
     match resultat {
         Ok(()) => ExitCode::SUCCESS,

@@ -1,6 +1,7 @@
 //! `maxxer login` de bout en bout, contre un faux serveur de flux d'appareil.
 
 mod commun;
+#[allow(dead_code)]
 mod serveur;
 
 use std::fs;

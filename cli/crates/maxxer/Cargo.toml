@@ -19,7 +19,11 @@ ureq.workspace = true
 keyring.workspace = true
 uuid.workspace = true
 rusqlite.workspace = true
+minisign-verify.workspace = true
+self-replace.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
 serde_json.workspace = true
+minisign.workspace = true

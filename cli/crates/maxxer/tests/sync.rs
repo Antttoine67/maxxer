@@ -1,6 +1,7 @@
 //! `maxxer sync` de bout en bout, contre un faux serveur d'envoi.
 
 mod commun;
+#[allow(dead_code)]
 mod serveur;
 
 use std::collections::BTreeSet;

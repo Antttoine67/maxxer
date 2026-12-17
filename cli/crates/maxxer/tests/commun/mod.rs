@@ -36,10 +36,15 @@ pub fn nominal() -> PathBuf {
 /// En `--release`, `MAXXER_TOKEN_STORE` est ignoré : les tests toucheraient au
 /// vrai trousseau.
 pub fn binaire() -> Command {
+    binaire_en(Path::new(env!("CARGO_BIN_EXE_maxxer")))
+}
+
+/// Comme `binaire`, pour une copie du binaire de test.
+pub fn binaire_en(chemin: &Path) -> Command {
     if cfg!(not(debug_assertions)) {
         panic!("lance ces tests sans --release : ils écraseraient le jeton de la machine");
     }
-    let mut c = Command::new(env!("CARGO_BIN_EXE_maxxer"));
+    let mut c = Command::new(chemin);
     c.env("MAXXER_TOKEN_STORE", "file")
         .env_remove("MAXXER_API_URL")
         .env_remove("XDG_CONFIG_HOME");

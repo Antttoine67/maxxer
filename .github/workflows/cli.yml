@@ -2,9 +2,9 @@ name: cli
 
 on:
   push:
-    paths: ["cli/**", "contracts/**", ".github/workflows/cli.yml"]
+    paths: ["cli/**", "contracts/**", "install.sh", "install.ps1", ".github/workflows/cli.yml", ".github/workflows/release.yml"]
   pull_request:
-    paths: ["cli/**", "contracts/**", ".github/workflows/cli.yml"]
+    paths: ["cli/**", "contracts/**", "install.sh", "install.ps1", ".github/workflows/cli.yml", ".github/workflows/release.yml"]
 
 permissions:
   contents: read
