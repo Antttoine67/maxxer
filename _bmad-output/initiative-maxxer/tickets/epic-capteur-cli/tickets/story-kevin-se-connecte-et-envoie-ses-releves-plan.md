@@ -3,7 +3,7 @@ title: 'Story 1.3 — maxxer login et maxxer sync'
 type: feature
 ticket: '3'
 created: '2026-12-07'
-status: built
+status: done
 baseline_revision: '5cbe155'
 route: full
 route_source: auto
