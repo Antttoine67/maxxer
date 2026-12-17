@@ -3,7 +3,7 @@ title: 'Kevin se connecte avec GitHub et relie sa machine'
 type: feature
 ticket: '1'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: 'c96dd2b732f28cb71be6f25e9c0254db9e8147e2'
 route: full
 route_source: auto
