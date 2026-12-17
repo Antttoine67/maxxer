@@ -3,8 +3,8 @@ title: 'Installer un maxxer signé et le garder à jour'
 type: feature
 ticket: '5'
 created: '2026-12-17'
-status: ready-for-dev
-baseline_revision: ''
+status: in-progress
+baseline_revision: '1b2ebcd3ad877d9eecd4f22dbd11f7fde506aaac'
 route: full
 route_source: auto
 risk: high
